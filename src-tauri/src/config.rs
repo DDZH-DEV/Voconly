@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::backends::{BackendType, LoadStrategy};
 use crate::dictionary::UserDictionary;
+use crate::text_replacement::TextReplacementConfig;
 use crate::llm::{LlmConfig, LlmProfile, LlmProviderConfig, LlmProviderInstance, UserPromptPresets};
 use crate::model_manager::ModelManager;
 use crate::paths::{config_file_path, models_dir};
@@ -492,6 +493,9 @@ pub struct AppConfig {
     /// 用户词典
     #[serde(default)]
     pub user_dictionary: UserDictionary,
+    /// 自定义文本替换配置
+    #[serde(default)]
+    pub text_replacement: TextReplacementConfig,
     /// 分段转录开关
     /// true: 录音期间实时转录音频并显示文字
     /// false: 录音结束后一次性转录
@@ -608,6 +612,7 @@ impl Default for AppConfig {
             llm_prompt_presets: None,
             log_level: Some("warn".to_string()),
             user_dictionary: UserDictionary::default(),
+            text_replacement: TextReplacementConfig::default(),
             segment_transcribe: true, // 默认开启分段转录
             preview_height: PreviewHeight::default(), // 默认低高度
             version_info_url: None, // 默认使用 updater.rs 中的内置 URL

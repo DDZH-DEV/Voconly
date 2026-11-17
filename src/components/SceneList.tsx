@@ -4,7 +4,12 @@ import type { Scene } from '../types';
 import SceneForm from './SceneForm';
 import ShortcutErrorModal from './ShortcutErrorModal';
 import ConfirmModal from './ui/ConfirmModal';
-import { extractShortcutFromEvent, parseShortcutForDisplay } from '../utils/keyboard';
+import {
+  extractShortcutFromEvent,
+  isMouseShortcutKey,
+  mouseButtonToShortcut,
+  parseShortcutForDisplay,
+} from '../utils/keyboard';
 import { getSceneNameFromPromptType } from '../utils/i18n';
 import { getLlmPromptPresets } from '../services/llm';
 import { createLogger } from '../services/log';
@@ -78,6 +83,9 @@ export default function SceneList({
 
   // Ref for the listening timeout
   const listeningTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // 防止 mousedown 与 keyhook 同时完成录入
+  const committingShortcutRef = useRef(false);
 
   // Ref for setPaused (to avoid stale closure)
   const setPausedRef = useRef(setPaused);
@@ -266,6 +274,83 @@ export default function SceneList({
     return e.key;
   };
 
+  // 完成快捷键录制（键盘主键 / 鼠标键共用）
+  const commitCapturedShortcut = useCallback(async (newShortcut: string) => {
+    if (!listeningShortcut || committingShortcutRef.current) return;
+    committingShortcutRef.current = true;
+
+    const scene = localScenes.find(s => s.id === listeningShortcut);
+    if (!scene) {
+      committingShortcutRef.current = false;
+      return;
+    }
+
+    if (checkConflict) {
+      const conflict = checkConflict(newShortcut, scene.id);
+      if (conflict) {
+        setListeningShortcut(null);
+        setPressedModifiers([]);
+        pressedModifiersRef.current = [];
+        if (listeningTimeoutRef.current) {
+          clearTimeout(listeningTimeoutRef.current);
+        }
+        if (setPaused) {
+          setPaused(false);
+        }
+        setPausedRef.current?.(false);
+        setShortcutError({
+          shortcut: newShortcut,
+          errorType: 'occupied',
+          errorMessage: conflict,
+        });
+        committingShortcutRef.current = false;
+        return;
+      }
+    }
+
+    if (tryRegisterShortcut) {
+      const result = await tryRegisterShortcut(newShortcut, scene.id);
+      if (!result.success) {
+        setShortcutError({
+          shortcut: newShortcut,
+          errorType: (result.errorType as 'unsupported' | 'occupied' | 'unknown') || 'unknown',
+          errorMessage: result.error || '',
+        });
+        setListeningShortcut(null);
+        setPressedModifiers([]);
+        pressedModifiersRef.current = [];
+        if (listeningTimeoutRef.current) {
+          clearTimeout(listeningTimeoutRef.current);
+        }
+        if (setPaused) {
+          setPaused(false);
+        }
+        setPausedRef.current?.(false);
+        committingShortcutRef.current = false;
+        return;
+      }
+    }
+
+    const updatedScene = { ...scene, shortcut: newShortcut };
+    const newScenes = localScenes.map((s) => (s.id === updatedScene.id ? updatedScene : s));
+    setLocalScenes(newScenes);
+    if (onSave) {
+      onSave(newScenes);
+    }
+
+    setListeningShortcut(null);
+    setPressedModifiers([]);
+    pressedModifiersRef.current = [];
+    if (listeningTimeoutRef.current) {
+      clearTimeout(listeningTimeoutRef.current);
+    }
+    if (setPaused) {
+      setPaused(false);
+    }
+    setPausedRef.current?.(false);
+    committingShortcutRef.current = false;
+  }, [listeningShortcut, localScenes, checkConflict, onSave, tryRegisterShortcut, setPaused]);
+
   // Keydown handler for shortcut capture
   const handleKeyDown = useCallback(async (e: KeyboardEvent) => {
     if (!listeningShortcut) return;
@@ -284,7 +369,6 @@ export default function SceneList({
       if (listeningTimeoutRef.current) {
         clearTimeout(listeningTimeoutRef.current);
       }
-      // 恢复全局快捷键监听
       if (setPaused) {
         setPaused(false);
       }
@@ -293,27 +377,21 @@ export default function SceneList({
     }
 
     // 检测修饰键按下 - 只记录，不触发完成
-    log.debug(`[SceneList handleKeyDown] 检查是否为修饰键: isModifierKey(${e.key}) = ${isModifierKey(e.key)}`);
     if (isModifierKey(e.key)) {
       const modKey = normalizeModifierName(e);
       if (!pressedModifiersRef.current.includes(modKey)) {
         pressedModifiersRef.current = [...pressedModifiersRef.current, modKey];
         setPressedModifiers([...pressedModifiersRef.current]);
-        log.debug(`修饰键按下: ${modKey}, 当前修饰键列表: ${pressedModifiersRef.current.join('+')}`);
       }
-      log.debug(`[SceneList handleKeyDown] 修饰键，继续监听`);
-      return; // 继续监听，等待非修饰键
+      return;
     }
 
-    // 非修饰键按下 - 生成快捷键
     const mainKey = extractShortcutFromEvent(e);
-    log.debug(`[SceneList handleKeyDown] 非修饰键: mainKey=${mainKey}, 当前修饰键列表: ${pressedModifiersRef.current.join('+')}`);
     if (!mainKey) {
       log.debug(`无法识别的按键: ${e.key}`);
       return;
     }
 
-    // 组合快捷键：修饰键 + 主键
     let newShortcut = mainKey;
     if (pressedModifiersRef.current.length > 0) {
       newShortcut = [...pressedModifiersRef.current, mainKey].join('+');
@@ -322,83 +400,8 @@ export default function SceneList({
       log.info(`单键录制完成: ${newShortcut}`);
     }
 
-    // Find the scene being edited
-    const scene = localScenes.find(s => s.id === listeningShortcut);
-    if (!scene) return;
-
-    // Check conflict
-    if (checkConflict) {
-      const conflict = checkConflict(newShortcut, scene.id);
-      if (conflict) {
-        setListeningShortcut(null);
-        setPressedModifiers([]);
-        pressedModifiersRef.current = [];
-        if (listeningTimeoutRef.current) {
-          clearTimeout(listeningTimeoutRef.current);
-        }
-        // 恢复全局快捷键监听
-        if (setPaused) {
-          setPaused(false);
-        }
-        setPausedRef.current?.(false);
-        // 使用产品风格的错误提示框
-        setShortcutError({
-          shortcut: newShortcut,
-          errorType: 'occupied',
-          errorMessage: conflict,
-        });
-        return;
-      }
-    }
-
-    // Try register before saving
-    if (tryRegisterShortcut) {
-      const result = await tryRegisterShortcut(newShortcut, scene.id);
-      if (!result.success) {
-        setShortcutError({
-          shortcut: newShortcut,
-          errorType: (result.errorType as 'unsupported' | 'occupied' | 'unknown') || 'unknown',
-          errorMessage: result.error || '',
-        });
-        setListeningShortcut(null);
-        setPressedModifiers([]);
-        pressedModifiersRef.current = [];
-        if (listeningTimeoutRef.current) {
-          clearTimeout(listeningTimeoutRef.current);
-        }
-        // 恢复全局快捷键监听
-        if (setPaused) {
-          setPaused(false);
-        }
-        setPausedRef.current?.(false);
-        return;
-      }
-    }
-
-    // Update the scene with new shortcut
-    const updatedScene = { ...scene, shortcut: newShortcut };
-
-    // Calculate new scenes first
-    const newScenes = localScenes.map((s) => (s.id === updatedScene.id ? updatedScene : s));
-
-    setLocalScenes(newScenes);
-
-    if (onSave) {
-      onSave(newScenes);
-    }
-
-    setListeningShortcut(null);
-    setPressedModifiers([]);
-    pressedModifiersRef.current = [];
-    if (listeningTimeoutRef.current) {
-      clearTimeout(listeningTimeoutRef.current);
-    }
-    // 恢复全局快捷键监听
-    if (setPaused) {
-      setPaused(false);
-    }
-    setPausedRef.current?.(false);
-  }, [listeningShortcut, localScenes, checkConflict, onSave, tryRegisterShortcut, setPaused]);
+    await commitCapturedShortcut(newShortcut);
+  }, [listeningShortcut, commitCapturedShortcut, setPaused]);
 
   // Keyup handler - 清除修饰键状态，并在所有修饰键松开时保存快捷键
   const handleKeyUp = useCallback(async (e: KeyboardEvent) => {
@@ -502,17 +505,75 @@ export default function SceneList({
     }
   }, [listeningShortcut, localScenes, checkConflict, onSave, tryRegisterShortcut, setPaused]);
 
-  // Attach global keydown/keyup listener when in listening mode
+  // Attach global keydown/keyup/mousedown + keyhook mouse capture when listening
   useEffect(() => {
-    if (listeningShortcut) {
-      window.addEventListener('keydown', handleKeyDown, true);
-      window.addEventListener('keyup', handleKeyUp, true);
-      return () => {
-        window.removeEventListener('keydown', handleKeyDown, true);
-        window.removeEventListener('keyup', handleKeyUp, true);
-      };
-    }
-  }, [listeningShortcut, handleKeyDown, handleKeyUp]);
+    if (!listeningShortcut) return;
+
+    // 鼠标：按下只记录，松开才确认；始终为单键，不带任何修饰键
+    let pendingMouseKey: string | null = null;
+
+    const handleMouseDown = (e: MouseEvent) => {
+      const mouseKey = mouseButtonToShortcut(e.button);
+      if (!mouseKey) {
+        return; // 忽略左/右键
+      }
+      e.preventDefault();
+      e.stopPropagation();
+      pendingMouseKey = mouseKey;
+      pressedModifiersRef.current = [];
+      setPressedModifiers([]);
+    };
+
+    const handleMouseUp = (e: MouseEvent) => {
+      const mouseKey = mouseButtonToShortcut(e.button);
+      if (!mouseKey) {
+        return;
+      }
+      e.preventDefault();
+      e.stopPropagation();
+      if (pendingMouseKey === mouseKey || pendingMouseKey === null) {
+        pendingMouseKey = null;
+        void commitCapturedShortcut(mouseKey);
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown, true);
+    window.addEventListener('keyup', handleKeyUp, true);
+    window.addEventListener('mousedown', handleMouseDown, true);
+    window.addEventListener('mouseup', handleMouseUp, true);
+
+    let unlistenKeyhook: (() => void) | undefined;
+    (async () => {
+      try {
+        const { events } = await import('@tauri-keyhook');
+        unlistenKeyhook = await events.keyEventPayload.listen((event) => {
+          const { keycode, eventType } = event.payload;
+          if (!isMouseShortcutKey(keycode)) {
+            return;
+          }
+          if (eventType === 'down') {
+            pendingMouseKey = keycode;
+            pressedModifiersRef.current = [];
+            setPressedModifiers([]);
+            return;
+          }
+          if (eventType === 'up') {
+            void commitCapturedShortcut(keycode);
+          }
+        });
+      } catch (err) {
+        log.debug(`SceneList keyhook capture unavailable: ${err}`);
+      }
+    })();
+
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown, true);
+      window.removeEventListener('keyup', handleKeyUp, true);
+      window.removeEventListener('mousedown', handleMouseDown, true);
+      window.removeEventListener('mouseup', handleMouseUp, true);
+      unlistenKeyhook?.();
+    };
+  }, [listeningShortcut, handleKeyDown, handleKeyUp, commitCapturedShortcut]);
 
   // Render scene list
   const renderSceneList = () => (

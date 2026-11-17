@@ -1,4 +1,4 @@
-# Voconly - Build Release
+﻿# Voconly - Build Release
 # Build the release version of Voconly
 
 $ErrorActionPreference = "Stop"
@@ -48,4 +48,10 @@ Write-Host "  Build completed successfully!" -ForegroundColor Cyan
 Write-Host "========================================" -ForegroundColor Cyan
 Write-Host ""
 Write-Host "[INFO] Output location: src-tauri\target\release\bundle\" -ForegroundColor Green
+$setup = Get-ChildItem "src-tauri\target\release\bundle\nsis\*-setup.exe" -ErrorAction SilentlyContinue |
+    Sort-Object LastWriteTime -Descending |
+    Select-Object -First 1
+if ($setup) {
+    Write-Host "[INFO] Installer: $($setup.FullName)" -ForegroundColor Green
+}
 Write-Host ""

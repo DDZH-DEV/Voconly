@@ -12,6 +12,7 @@ pub mod model_manager;
 pub mod paths;
 pub mod performance;
 pub mod presets;
+pub mod text_replacement;
 pub mod updater;
 pub mod utils;
 

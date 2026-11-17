@@ -4,3 +4,4 @@ export { default as SettingsSystem } from './SettingsSystem';
 export { default as SettingsPrompt } from './SettingsPrompt';
 export { default as SettingsAbout } from './SettingsAbout';
 export { default as SettingsDictionary } from './SettingsDictionary';
+export { default as SettingsReplacement } from './SettingsReplacement';

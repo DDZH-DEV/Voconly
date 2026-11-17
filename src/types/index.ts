@@ -161,6 +161,7 @@ export interface AppConfig {
   maxRecordingDuration?: number; // 最大录音时长（秒，默认180秒/3分钟）
   logLevel?: string;           // 日志级别
   userDictionary?: UserDictionary;  // 用户词典
+  textReplacement?: TextReplacementConfig; // 自定义文本替换配置
   segmentTranscribe?: boolean;  // 分段转录开关（默认 true）
   previewHeight?: PreviewHeight;  // 预览窗口高度档位（默认 low）
   tutorialCompleted?: boolean;    // 首次引导是否已完成
@@ -351,6 +352,39 @@ export interface UserDictionary {
   threshold: number;
   /** 原始输入文本（用于展示，保留用户格式） */
   rawText?: string;
+}
+
+// ============== 自定义文本替换 ==============
+
+/// 单条文本替换规则
+export interface TextReplacementRule {
+  id: string;
+  enabled: boolean;
+  pattern: string;
+  replacement: string;
+  isRegex: boolean;
+  matchCase: boolean;
+  description?: string;
+}
+
+/// 文本替换配置
+export interface TextReplacementConfig {
+  enabled: boolean;
+  rules: TextReplacementRule[];
+}
+
+/// 单条规则匹配测试统计
+export interface RuleMatchTestResult {
+  ruleId: string;
+  pattern: string;
+  matchCount: number;
+}
+
+/// 替换测试沙盒结果
+export interface TestReplacementResult {
+  originalText: string;
+  replacedText: string;
+  matchedRules: RuleMatchTestResult[];
 }
 
 // ============== 已加载模型信息 ==============

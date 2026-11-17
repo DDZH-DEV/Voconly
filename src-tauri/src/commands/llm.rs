@@ -4,6 +4,7 @@
 use crate::commands::performance::LlmPerformanceState;
 use crate::commands::transcribe::{contains_chinese, to_traditional_chinese};
 use crate::config::AppServices;
+use crate::text_replacement::TextReplacementEngine;
 use crate::llm::{
     empty_to_none, get_provider_meta_list, migrate_prompt, LlmConfig, LlmProfile, LlmProgressEvent,
     LlmProviderInstance, LlmResponse, LlmService, ProviderMeta, ProviderModelsCache,
@@ -768,6 +769,17 @@ pub async fn llm_process_text_for_scene_with_progress(
             if response.success && contains_chinese(&response.text) {
                 info!("[LLM] 执行简体转繁体转换（output_script=zh-TW）");
                 response.text = to_traditional_chinese(&response.text);
+            }
+        }
+    }
+
+    // 根据自定义文本替换规则进行后处理修正
+    if let Ok(ref mut response) = result {
+        if response.success {
+            let text_replacement = services.config.lock().unwrap().text_replacement.clone();
+            if text_replacement.enabled && !text_replacement.rules.is_empty() {
+                let engine = TextReplacementEngine::new(&text_replacement.rules);
+                response.text = engine.apply(&response.text);
             }
         }
     }

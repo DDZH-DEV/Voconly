@@ -3,6 +3,7 @@ use crate::backends::{
 };
 use crate::config::{AppConfig, AppServices};
 use crate::dictionary::{DictionaryMatcher, UserDictionary};
+use crate::text_replacement::{TextReplacementConfig, TextReplacementEngine};
 use crate::model_manager::ModelManager;
 use ferrous_opencc::{config::BuiltinConfig, OpenCC};
 use log::{debug, info};
@@ -124,6 +125,7 @@ pub fn contains_chinese(text: &str) -> bool {
 fn convert_result(
     result: BackendTranscribeResult,
     dictionary: &UserDictionary,
+    text_replacement: &TextReplacementConfig,
     backend_type: BackendType,
     output_script: &str,
 ) -> TranscribeResponse {
@@ -177,16 +179,34 @@ fn convert_result(
         debug!("[Transcribe] 模型已原生处理热词，跳过后处理修正");
     }
 
+    // 应用自定义文本替换（同音字/正则替换）
+    let replacement_engine = if text_replacement.enabled && !text_replacement.rules.is_empty() {
+        Some(TextReplacementEngine::new(&text_replacement.rules))
+    } else {
+        None
+    };
+
+    if let Some(ref engine) = replacement_engine {
+        text = engine.apply(&text);
+        debug!("[Transcribe] 自定义文本替换完成");
+    }
+
     TranscribeResponse {
         text,
         language: result.language,
         segments: result
             .segments
             .into_iter()
-            .map(|s| TranscribeSegment {
-                text: convert_text(&s.text),
-                start: s.start,
-                end: s.end,
+            .map(|s| {
+                let mut seg_text = convert_text(&s.text);
+                if let Some(ref engine) = replacement_engine {
+                    seg_text = engine.apply(&seg_text);
+                }
+                TranscribeSegment {
+                    text: seg_text,
+                    start: s.start,
+                    end: s.end,
+                }
             })
             .collect(),
     }
@@ -432,19 +452,20 @@ pub async fn transcribe_audio(
     // 获取 backend 类型（用于判断是否需要后处理修正）
     let backend_type = loaded_model.backend.backend_type();
 
-    // 获取用户词典配置和输出文字设置
-    let (dictionary, output_script) = {
+    // 获取用户词典配置、自定义文本替换和输出文字设置
+    let (dictionary, text_replacement, output_script) = {
         let config = services
             .config
             .lock()
             .map_err(|e| format!("Failed to lock config: {}", e))?;
         (
             config.user_dictionary.clone(),
+            config.text_replacement.clone(),
             config.output_script.clone(),
         )
     };
 
-    Ok(convert_result(result, &dictionary, backend_type, &output_script))
+    Ok(convert_result(result, &dictionary, &text_replacement, backend_type, &output_script))
 }
 
 /// 内部转录函数（供 capture.rs 直接调用，无需 IPC）
@@ -560,8 +581,9 @@ pub fn transcribe_samples_internal(
     params.language = language;
     params.translate = false;
 
-    // 获取用户词典和输出文字设置
+    // 获取用户词典、自定义文本替换和输出文字设置
     let dictionary = config.user_dictionary.clone();
+    let text_replacement = config.text_replacement.clone();
     let output_script = config.output_script.clone();
     let backend_type = loaded_model.backend.backend_type();
 
@@ -576,8 +598,8 @@ pub fn transcribe_samples_internal(
         .map_err(|e| format!("Transcription failed: {}", e))?;
     let transcribe_ms = transcribe_start.elapsed().as_millis() as u64;
 
-    // 转换结果（繁简转换、词典修正）
-    let response = convert_result(result, &dictionary, backend_type, &output_script);
+    // 转换结果（繁简转换、词典修正、文本替换）
+    let response = convert_result(result, &dictionary, &text_replacement, backend_type, &output_script);
 
     // 确定设备类型（简化方案：使用 Auto 表示自动检测）
     // TODO: 未来可扩展为从 backend 获取实际使用的设备
@@ -761,14 +783,15 @@ pub async fn transcribe_audio_streaming(
     let mut params = TranscribeParams::default();
     params.language = language;
 
-    // 获取用户词典和输出文字设置
-    let (dictionary, output_script) = {
+    // 获取用户词典、自定义文本替换和输出文字设置
+    let (dictionary, text_replacement, output_script) = {
         let config = services
             .config
             .lock()
             .map_err(|e| format!("Failed to lock config: {}", e))?;
         (
             config.user_dictionary.clone(),
+            config.text_replacement.clone(),
             config.output_script.clone(),
         )
     };
@@ -841,6 +864,7 @@ pub async fn transcribe_audio_streaming(
             segments: all_segments,
         },
         &dictionary,
+        &text_replacement,
         backend_type,
         &output_script,
     );

@@ -138,7 +138,7 @@ jobs:
       - name: Build Tauri package
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-        run: pnpm tauri build
+        run: pnpm tauri build --config src-tauri/tauri.ci.json
 
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4
@@ -213,7 +213,7 @@ jobs:
       - name: Build
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-        run: pnpm tauri build --target aarch64-apple-darwin
+        run: pnpm tauri build --config src-tauri/tauri.ci.json --target aarch64-apple-darwin
 
       - name: Upload macOS artifacts
         uses: actions/upload-artifact@v4

@@ -18,7 +18,7 @@
   },
   "bundle": {
     "active": true,
-    "createUpdaterArtifacts": true,
+    "createUpdaterArtifacts": false,
     "targets": ["nsis", "dmg", "app"],
     "icon": [
       "icons/64x64.png",

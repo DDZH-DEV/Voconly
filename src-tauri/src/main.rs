@@ -48,6 +48,7 @@ mod model_manager;
 mod paths;
 mod performance;
 mod permissions;
+mod text_replacement;
 mod presets;
 mod updater;
 mod utils; // Crash report module for enhanced crash tracking
@@ -2277,6 +2278,10 @@ fn main() {
             commands::dictionary::save_user_dictionary,
             commands::dictionary::add_dictionary_entry,
             commands::dictionary::remove_dictionary_entry,
+            // Text Replacement commands
+            commands::text_replacement::get_replacement_config,
+            commands::text_replacement::save_replacement_config,
+            commands::text_replacement::test_replacement_rules,
             // Updater commands
             updater::get_app_version,
             updater::get_update_state,

@@ -415,6 +415,42 @@ export function extractShortcutFromEvent(e: KeyboardEvent): string {
   return '';
 }
 
+/** 可绑定的鼠标快捷键标识 */
+export const MOUSE_SHORTCUT_KEYS = [
+  'MouseMiddle',
+  'Mouse4',
+  'Mouse5',
+  'Mouse6',
+  'Mouse7',
+] as const;
+
+export type MouseShortcutKey = (typeof MOUSE_SHORTCUT_KEYS)[number];
+
+export function isMouseShortcutKey(key: string): boolean {
+  return (MOUSE_SHORTCUT_KEYS as readonly string[]).includes(key);
+}
+
+/**
+ * DOM MouseEvent.button → 内部快捷键标识。
+ * 拒绝左键(0)/右键(2)；1=中键，3/4=侧键，5/6=扩展侧键。
+ */
+export function mouseButtonToShortcut(button: number): MouseShortcutKey | null {
+  switch (button) {
+    case 1:
+      return 'MouseMiddle';
+    case 3:
+      return 'Mouse4';
+    case 4:
+      return 'Mouse5';
+    case 5:
+      return 'Mouse6';
+    case 6:
+      return 'Mouse7';
+    default:
+      return null;
+  }
+}
+
 /**
  * Format shortcut for display
  * Converts internal shortcut names to user-friendly display text
@@ -448,6 +484,11 @@ function formatKeyDisplay(key: string): string {
   if (key === 'RightCmd' || key === 'LeftCmd') {
     return key === 'RightCmd' ? '右 Cmd' : '左 Cmd';
   }
+  if (key === 'MouseMiddle') return '中键';
+  if (key === 'Mouse4') return '鼠标侧键4';
+  if (key === 'Mouse5') return '鼠标侧键5';
+  if (key === 'Mouse6') return '鼠标侧键6';
+  if (key === 'Mouse7') return '鼠标侧键7';
   if (/^F\d+$/.test(key)) return key;
 
   // 字母键 KeyA -> A
@@ -497,7 +538,7 @@ function formatKeyDisplay(key: string): string {
  */
 export function parseShortcutForDisplay(
   shortcut: string,
-  t?: (key: string) => string
+  t?: (key: string, options?: Record<string, unknown>) => string
 ): { prefix: string; main: string } {
   // 获取翻译后的"左"/"右"
   const leftText = t ? t('keyboard.left') : '左';
@@ -557,6 +598,13 @@ export function parseShortcutForDisplay(
   if (shortcut === 'MetaRight' || shortcut === 'RightWindows') return { prefix: rightText, main: 'Win' };
   if (shortcut === 'RightOption') return { prefix: rightText, main: 'Option' };
   if (shortcut === 'RightCmd') return { prefix: rightText, main: 'Cmd' };
+
+  // 鼠标按键
+  if (shortcut === 'MouseMiddle') return { prefix: '', main: t ? t('keyboard.mouseMiddle') : '中键' };
+  if (shortcut === 'Mouse4') return { prefix: '', main: t ? t('keyboard.mouseSide', { n: 4 }) : '鼠标侧键4' };
+  if (shortcut === 'Mouse5') return { prefix: '', main: t ? t('keyboard.mouseSide', { n: 5 }) : '鼠标侧键5' };
+  if (shortcut === 'Mouse6') return { prefix: '', main: t ? t('keyboard.mouseSide', { n: 6 }) : '鼠标侧键6' };
+  if (shortcut === 'Mouse7') return { prefix: '', main: t ? t('keyboard.mouseSide', { n: 7 }) : '鼠标侧键7' };
 
   // 其他键没有前缀
   return { prefix: '', main: formatShortcut(shortcut) };

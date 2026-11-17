@@ -4,7 +4,12 @@ import type { Scene } from '../types';
 import { getLlmPromptPresets } from '../services/llm';
 import { createLogger } from '../services/log';
 import { getSceneNameFromPromptType } from '../utils/i18n';
-import { extractShortcutFromEvent, parseShortcutForDisplay } from '../utils/keyboard';
+import {
+  extractShortcutFromEvent,
+  isMouseShortcutKey,
+  mouseButtonToShortcut,
+  parseShortcutForDisplay,
+} from '../utils/keyboard';
 import Select from './ui/Select';
 
 const log = createLogger('SceneForm');
@@ -334,14 +339,98 @@ export default function SceneForm({
       setPausedRef.current?.(false);
     };
 
+    let finished = false;
+    const finishWithShortcut = (newShortcut: string) => {
+      if (finished) return;
+      finished = true;
+      if (listeningTimeoutRef.current) {
+        clearTimeout(listeningTimeoutRef.current);
+      }
+      setShortcut(newShortcut);
+      setIsListening(false);
+      setPressedModifiers([]);
+      pressedModifiersRef.current = [];
+      setConflictWarning(null);
+      if (setPaused) {
+        setPaused(false);
+      }
+      setPausedRef.current?.(false);
+
+      if (checkConflict) {
+        const conflict = checkConflict(newShortcut, scene?.id);
+        if (conflict) {
+          setConflictWarning(conflict);
+        }
+      }
+    };
+
+    // 鼠标：按下只记录，松开才确认；始终为单键，不带任何修饰键
+    let pendingMouseKey: string | null = null;
+
+    const handleMouseDown = (e: MouseEvent) => {
+      const mouseKey = mouseButtonToShortcut(e.button);
+      if (!mouseKey) {
+        return; // 忽略左/右键
+      }
+      e.preventDefault();
+      e.stopPropagation();
+      pendingMouseKey = mouseKey;
+      // 清掉已按的键盘修饰键，保证录入纯鼠标键
+      pressedModifiersRef.current = [];
+      setPressedModifiers([]);
+    };
+
+    const handleMouseUp = (e: MouseEvent) => {
+      const mouseKey = mouseButtonToShortcut(e.button);
+      if (!mouseKey) {
+        return;
+      }
+      e.preventDefault();
+      e.stopPropagation();
+      if (pendingMouseKey === mouseKey || pendingMouseKey === null) {
+        pendingMouseKey = null;
+        finishWithShortcut(mouseKey);
+      }
+    };
+
     window.addEventListener('keydown', handleKeyDown, true);
     window.addEventListener('keyup', handleKeyUp, true);
+    window.addEventListener('mousedown', handleMouseDown, true);
+    window.addEventListener('mouseup', handleMouseUp, true);
     window.addEventListener('blur', handleBlur);
+
+    // Mouse6/7 等浏览器往往收不到，录入时从 keyhook 兜底（松开时确认）
+    let unlistenKeyhook: (() => void) | undefined;
+    (async () => {
+      try {
+        const { events } = await import('@tauri-keyhook');
+        unlistenKeyhook = await events.keyEventPayload.listen((event) => {
+          const { keycode, eventType } = event.payload;
+          if (!isMouseShortcutKey(keycode)) {
+            return;
+          }
+          if (eventType === 'down') {
+            pendingMouseKey = keycode;
+            pressedModifiersRef.current = [];
+            setPressedModifiers([]);
+            return;
+          }
+          if (eventType === 'up') {
+            finishWithShortcut(keycode);
+          }
+        });
+      } catch (err) {
+        log.debug(`SceneForm keyhook capture unavailable: ${err}`);
+      }
+    })();
 
     return () => {
       window.removeEventListener('keydown', handleKeyDown, true);
       window.removeEventListener('keyup', handleKeyUp, true);
+      window.removeEventListener('mousedown', handleMouseDown, true);
+      window.removeEventListener('mouseup', handleMouseUp, true);
       window.removeEventListener('blur', handleBlur);
+      unlistenKeyhook?.();
     };
   }, [isListening, checkConflict, scene?.id, setPaused]);
 

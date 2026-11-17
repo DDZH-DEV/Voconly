@@ -30,7 +30,7 @@ interface UseShortcutReturn {
   registeredShortcuts: string[];
   isLoading: boolean;
   error: string | null;
-  checkConflict: (shortcut: string) => string | null;
+  checkConflict: (shortcut: string, excludeSceneId?: string) => string | null;
   setPaused: (paused: boolean) => void;
   clearKeyPressedState: () => void;
 }
@@ -87,6 +87,23 @@ function normalizeKeyName(key: string): string {
   const lowerKey = key.toLowerCase();
   if (modifierMap[lowerKey]) {
     return modifierMap[lowerKey];
+  }
+
+  // 鼠标按键
+  const mouseMap: Record<string, string> = {
+    mousemiddle: 'MouseMiddle',
+    mouse3: 'MouseMiddle',
+    middle: 'MouseMiddle',
+    mouse4: 'Mouse4',
+    mouse5: 'Mouse5',
+    mouse6: 'Mouse6',
+    mouse7: 'Mouse7',
+  };
+  if (mouseMap[lowerKey]) {
+    return mouseMap[lowerKey];
+  }
+  if (/^mouse(middle|[4-7])$/i.test(key)) {
+    return key.replace(/^mouse/i, 'Mouse').replace(/middle/i, 'Middle');
   }
 
   // 功能键保持原样 (F1-F24)
@@ -237,16 +254,24 @@ export function useShortcut(options: UseShortcutOptions = {}): UseShortcutReturn
   const onShortcutTriggeredRef = useRef(onShortcutTriggered);
   onShortcutTriggeredRef.current = onShortcutTriggered;
 
-  // 检查快捷键冲突
-  const checkConflict = useCallback((shortcut: string): string | null => {
-    if (registeredShortcutsRef.current.includes(shortcut)) {
-      const conflictingScene = shortcutToSceneRef.current.get(shortcut);
+  // 检查快捷键冲突（excludeSceneId：编辑同一场景时排除自身）
+  const checkConflict = useCallback((shortcut: string, excludeSceneId?: string): string | null => {
+    const ownerId = shortcutToSceneRef.current.get(shortcut);
+    if (ownerId && ownerId !== excludeSceneId) {
       const displayShortcut = formatShortcut(shortcut);
-      return conflictingScene
-        ? `快捷键 "${displayShortcut}" 已绑定到场景 "${conflictingScene}"`
-        : `快捷键 "${displayShortcut}" 已被使用`;
+      return `快捷键 "${displayShortcut}" 已被使用`;
     }
     return null;
+  }, []);
+
+  // 移除某场景当前绑定的快捷键（换绑时先清掉旧的）
+  const dropSceneBinding = useCallback((sceneId: string) => {
+    const prevShortcut = sceneToShortcutRef.current.get(sceneId);
+    if (!prevShortcut) return;
+    registeredShortcutsRef.current = registeredShortcutsRef.current.filter(s => s !== prevShortcut);
+    shortcutToSceneRef.current.delete(prevShortcut);
+    sceneToShortcutRef.current.delete(sceneId);
+    setRegisteredShortcuts(prev => prev.filter(s => s !== prevShortcut));
   }, []);
 
   // 【修复】更新相关键集合
@@ -584,35 +609,6 @@ export function useShortcut(options: UseShortcutOptions = {}): UseShortcutReturn
     }
   }, [handleKeyEvent]);
 
-  // 注册快捷键
-  const registerShortcut = useCallback(async (shortcut: string, sceneId: string) => {
-    setIsLoading(true);
-    setError(null);
-
-    // 检查冲突
-    const conflict = checkConflict(shortcut);
-    if (conflict) {
-      setError(conflict);
-      setIsLoading(false);
-      throw new Error(conflict);
-    }
-
-    // 更新状态
-    registeredShortcutsRef.current.push(shortcut);
-    shortcutToSceneRef.current.set(shortcut, sceneId);
-    sceneToShortcutRef.current.set(sceneId, shortcut);
-    setRegisteredShortcuts(prev => [...prev, shortcut]);
-
-    // 【修复】更新相关键集合
-    updateRelevantKeys();
-
-    // 更新拦截规则：拦截所有已注册快捷键中的按键
-    await updateBlockRule();
-
-    log.debug(`快捷键已注册: ${shortcut} -> ${sceneId}`);
-    setIsLoading(false);
-  }, [checkConflict, updateRelevantKeys]);
-
   // 更新拦截规则：传递完整快捷键配置给 Rust 端
   const updateBlockRule = useCallback(async () => {
     // 串行更新，并在真正执行时读取最新暂停状态，避免异步恢复覆盖录入状态。
@@ -632,6 +628,47 @@ export function useShortcut(options: UseShortcutOptions = {}): UseShortcutReturn
     await update;
   }, []);
 
+  // 注册快捷键
+  const registerShortcut = useCallback(async (shortcut: string, sceneId: string) => {
+    setIsLoading(true);
+    setError(null);
+
+    if (!shortcut || !shortcut.trim()) {
+      setIsLoading(false);
+      return;
+    }
+
+    // 同一场景换绑：先丢掉旧快捷键，再按排除自身做冲突检查
+    dropSceneBinding(sceneId);
+
+    const conflict = checkConflict(shortcut, sceneId);
+    if (conflict) {
+      setError(conflict);
+      setIsLoading(false);
+      throw new Error(conflict);
+    }
+
+    // 已是该场景当前绑定则跳过
+    if (shortcutToSceneRef.current.get(shortcut) === sceneId) {
+      setIsLoading(false);
+      return;
+    }
+
+    registeredShortcutsRef.current = [
+      ...registeredShortcutsRef.current.filter(s => s !== shortcut),
+      shortcut,
+    ];
+    shortcutToSceneRef.current.set(shortcut, sceneId);
+    sceneToShortcutRef.current.set(sceneId, shortcut);
+    setRegisteredShortcuts([...registeredShortcutsRef.current]);
+
+    updateRelevantKeys();
+    await updateBlockRule();
+
+    log.debug(`快捷键已注册: ${shortcut} -> ${sceneId}`);
+    setIsLoading(false);
+  }, [checkConflict, dropSceneBinding, updateRelevantKeys, updateBlockRule]);
+
   // 注册快捷键（带结果返回）
   const registerShortcutWithResult = useCallback(async (
     shortcut: string,
@@ -640,30 +677,36 @@ export function useShortcut(options: UseShortcutOptions = {}): UseShortcutReturn
     setIsLoading(true);
     setError(null);
 
-    // 检查冲突
-    const conflict = checkConflict(shortcut);
-    if (conflict) {
-      setError(conflict);
+    if (!shortcut || !shortcut.trim()) {
       setIsLoading(false);
-      return { success: false, error: conflict, errorType: 'occupied' };
+      return { success: false, error: 'empty shortcut', errorType: 'unsupported' };
     }
 
-    // 更新状态
-    registeredShortcutsRef.current.push(shortcut);
+    dropSceneBinding(sceneId);
+
+    // 若注册表仍被已删除场景占用，直接清掉残留再绑定
+    const ownerId = shortcutToSceneRef.current.get(shortcut);
+    if (ownerId && ownerId !== sceneId) {
+      dropSceneBinding(ownerId);
+      registeredShortcutsRef.current = registeredShortcutsRef.current.filter(s => s !== shortcut);
+      shortcutToSceneRef.current.delete(shortcut);
+    }
+
+    registeredShortcutsRef.current = [
+      ...registeredShortcutsRef.current.filter(s => s !== shortcut),
+      shortcut,
+    ];
     shortcutToSceneRef.current.set(shortcut, sceneId);
     sceneToShortcutRef.current.set(sceneId, shortcut);
-    setRegisteredShortcuts(prev => [...prev, shortcut]);
+    setRegisteredShortcuts([...registeredShortcutsRef.current]);
 
-    // 【修复】更新相关键集合
     updateRelevantKeys();
-
-    // 更新拦截规则
     await updateBlockRule();
 
     log.debug(`快捷键已注册: ${shortcut} -> ${sceneId}`);
     setIsLoading(false);
     return { success: true };
-  }, [checkConflict, updateBlockRule, updateRelevantKeys]);
+  }, [dropSceneBinding, updateBlockRule, updateRelevantKeys]);
 
   // 注销快捷键
   const unregisterShortcut = useCallback(async (shortcut: string) => {
@@ -920,7 +963,6 @@ export function useSceneShortcuts(
     registeredShortcuts,
     isLoading,
     error,
-    checkConflict,
     setPaused,
     clearKeyPressedState,
   } = useShortcut({ onShortcutTriggered, isRecording });
@@ -929,7 +971,7 @@ export function useSceneShortcuts(
   const registerAllScenes = useCallback(async () => {
     await unregisterAllShortcuts();
 
-    const enabledScenes = scenes.filter((scene) => scene.enabled);
+    const enabledScenes = scenes.filter((scene) => scene.enabled && scene.shortcut?.trim());
     for (const scene of enabledScenes) {
       try {
         await registerShortcut(scene.shortcut, scene.id);
@@ -939,40 +981,41 @@ export function useSceneShortcuts(
     }
   }, [scenes]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Check for shortcut conflicts with existing scenes
+  // 以 scenes 配置为唯一真相，避免注册表残留导致误报冲突
   const checkShortcutConflict = useCallback((shortcut: string, excludeSceneId?: string): string | null => {
-    // Check if shortcut is already registered in our list
     const existingScene = scenes.find(
       (s) => s.shortcut === shortcut && s.id !== excludeSceneId && s.enabled
     );
     if (existingScene) {
-      return `快捷键 "${shortcut}" 已绑定到场景 "${existingScene.name}"`;
+      const displayShortcut = formatShortcut(shortcut);
+      return `快捷键 "${displayShortcut}" 已绑定到场景 "${existingScene.name}"`;
     }
-    return checkConflict(shortcut);
-  }, [scenes, checkConflict]);
+    return null;
+  }, [scenes]);
 
   // Track if we've already registered to prevent re-registration
   const scenesKey = scenes.map(s => `${s.id}:${s.shortcut}:${s.enabled}`).join(',');
 
-  // Unregister all and register again when scenes change
+  // 场景增删改后始终全量同步（含删光场景时清空注册表）
   useEffect(() => {
-    if (scenes.length > 0) {
-      // Use IIFE to handle async operation
-      (async () => {
-        await unregisterAllShortcuts();
-        const enabledScenes = scenes.filter((scene) => scene.enabled);
-        for (const scene of enabledScenes) {
-          try {
-            await registerShortcut(scene.shortcut, scene.id);
-          } catch (err) {
-            console.error(`Failed to register shortcut for scene ${scene.id}:`, err);
-          }
+    let cancelled = false;
+    (async () => {
+      await unregisterAllShortcuts();
+      if (cancelled) return;
+      const enabledScenes = scenes.filter((scene) => scene.enabled && scene.shortcut?.trim());
+      for (const scene of enabledScenes) {
+        if (cancelled) return;
+        try {
+          await registerShortcut(scene.shortcut, scene.id);
+        } catch (err) {
+          console.error(`Failed to register shortcut for scene ${scene.id}:`, err);
         }
-      })();
-    }
+      }
+    })();
 
     return () => {
-      unregisterAllShortcuts();
+      cancelled = true;
+      void unregisterAllShortcuts();
     };
     // Only re-run when scenes content actually changes, not when functions change
     // eslint-disable-next-line react-hooks/exhaustive-deps

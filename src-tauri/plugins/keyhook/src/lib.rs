@@ -136,6 +136,14 @@ fn normalize_key_name(key: &str) -> String {
         ("win", "Windows"),
         ("leftwin", "LeftWindows"),
         ("rightwin", "RightWindows"),
+        // 鼠标按键
+        ("mousemiddle", "MouseMiddle"),
+        ("mouse3", "MouseMiddle"),
+        ("middle", "MouseMiddle"),
+        ("mouse4", "Mouse4"),
+        ("mouse5", "Mouse5"),
+        ("mouse6", "Mouse6"),
+        ("mouse7", "Mouse7"),
     ];
 
     let lower_key = key.to_lowercase();

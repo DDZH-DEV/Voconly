@@ -80,9 +80,52 @@ pub fn start_hook_thread() {
                         CGEventType::FlagsChanged,
                         CGEventType::KeyDown,
                         CGEventType::KeyUp,
+                        // 中键与其它鼠标键（左/右键不监听，避免干扰正常点击）
+                        CGEventType::OtherMouseDown,
+                        CGEventType::OtherMouseUp,
                     ],
                     |_proxy, type_, event| {
                         if SHOULD_STOP.load(Ordering::SeqCst) {
+                            return Some(event.to_owned());
+                        }
+
+                        // 鼠标按键：OtherMouse* 覆盖中键及侧键
+                        if matches!(
+                            type_,
+                            CGEventType::OtherMouseDown | CGEventType::OtherMouseUp
+                        ) {
+                            let button =
+                                event.get_integer_value_field(EventField::MOUSE_EVENT_BUTTON_NUMBER);
+                            // Quartz: 0=左 1=右 2=中 3+=侧键
+                            let key_name = match button {
+                                2 => Some("MouseMiddle"),
+                                3 => Some("Mouse4"),
+                                4 => Some("Mouse5"),
+                                5 => Some("Mouse6"),
+                                6 => Some("Mouse7"),
+                                _ => None, // 忽略左/右及其它未知
+                            };
+
+                            if let Some(key_name) = key_name {
+                                let event_type = if matches!(type_, CGEventType::OtherMouseDown) {
+                                    "down"
+                                } else {
+                                    "up"
+                                };
+                                if let Ok(guard) = APP_HANDLE.lock() {
+                                    if let Some(app) = guard.as_ref() {
+                                        emit_key_event(
+                                            app,
+                                            crate::KeyEventPayload {
+                                                keycode: key_name.to_string(),
+                                                raw_code: button as u32,
+                                                event_type: event_type.to_string(),
+                                            },
+                                        );
+                                    }
+                                }
+                            }
+
                             return Some(event.to_owned());
                         }
 

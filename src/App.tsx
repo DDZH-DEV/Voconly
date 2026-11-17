@@ -10,7 +10,7 @@ import MemoryPanel from './components/MemoryPanel';
 import HomePanelV2 from './components/HomePanelV2';
 import ProviderPanel from './components/ProviderPanel';
 import FileTranscriptionPanel from './components/FileTranscriptionPanel';
-import { SettingsShortcut, SettingsSystem, SettingsPrompt, SettingsAbout, SettingsDictionary } from './components/settings';
+import { SettingsShortcut, SettingsSystem, SettingsPrompt, SettingsAbout, SettingsDictionary, SettingsReplacement } from './components/settings';
 import AboutMenu from './components/AboutMenu';
 import { useToast } from './components/ui/Toast';
 import { loadConfig, saveConfig, loadConfigWithNotice, parseModelId } from './services/config';
@@ -143,6 +143,7 @@ function App() {
   const { showToast } = useToast();
   const [activeNav, setActiveNav] = useState('home');
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('shortcut');
+  const [dictionarySubTab, setDictionarySubTab] = useState<'replacement' | 'vocabulary'>('replacement');
   const [config, setConfig] = useState<AppConfig | null>(null);
   const [loading, setLoading] = useState(true);
   const [history, setHistory] = useState<HistoryRecord[]>([]);
@@ -1542,22 +1543,11 @@ function App() {
   }, [config?.scenes, config?.models, config?.globalModelConfig, downloadStates, showToast, t, showFloatPanelStatus, hideFloatPanelStatus]); // 分段转录始终开启，不依赖配置
 
   // Register shortcuts for all scenes
-  const { registerShortcutWithResult, setPaused } = useSceneShortcuts(config?.scenes || [], handleShortcutTriggered, recorder.isRecording);
-
-  // Check for shortcut conflict with existing scenes
-  const checkShortcutConflict = useCallback((shortcut: string, excludeSceneId?: string): string | null => {
-    if (!config?.scenes) return null;
-
-    const scenes = config.scenes;
-    const conflict = scenes.find(
-      (s) => s.shortcut === shortcut && s.id !== excludeSceneId && s.enabled
-    );
-
-    if (conflict) {
-      return t('home.shortcutConflict', { shortcut, scene: conflict.name });
-    }
-    return null;
-  }, [config?.scenes]);
+  const { registerShortcutWithResult, setPaused, checkConflict: checkShortcutConflict } = useSceneShortcuts(
+    config?.scenes || [],
+    handleShortcutTriggered,
+    recorder.isRecording
+  );
 
   const handleDownload = async (model: Model) => {
     log.debug(`Download model: ${model.id}, type: ${model.modelType}`);
@@ -1880,13 +1870,45 @@ function App() {
               />
             )}
             {activeNav === 'dictionary' && config && (
-              <SettingsDictionary
-                config={config}
-                onSave={async (newConfig) => {
-                  setConfig(newConfig);
-                  await saveConfig(newConfig);
-                }}
-              />
+              <div className="flex-1 flex flex-col overflow-hidden">
+                <div className="flex justify-center pt-8 pb-3">
+                  <div className="inline-flex p-1 bg-gray-100 rounded-xl">
+                    <button
+                      onClick={() => setDictionarySubTab('replacement')}
+                      className={`px-5 py-2 text-sm font-semibold rounded-lg transition-all duration-200 cursor-pointer ${
+                        dictionarySubTab === 'replacement'
+                          ? 'bg-white text-gray-900 shadow-xs'
+                          : 'text-gray-500 hover:text-gray-900'
+                      }`}
+                    >
+                      {t('dictionary.tabs.replacement')}
+                    </button>
+                    <button
+                      onClick={() => setDictionarySubTab('vocabulary')}
+                      className={`px-5 py-2 text-sm font-semibold rounded-lg transition-all duration-200 cursor-pointer ${
+                        dictionarySubTab === 'vocabulary'
+                          ? 'bg-white text-gray-900 shadow-xs'
+                          : 'text-gray-500 hover:text-gray-900'
+                      }`}
+                    >
+                      {t('dictionary.tabs.vocabulary')}
+                    </button>
+                  </div>
+                </div>
+                <div className="flex-1 overflow-y-auto px-6 pb-8 max-w-4xl w-full mx-auto">
+                  {dictionarySubTab === 'replacement' ? (
+                    <SettingsReplacement />
+                  ) : (
+                    <SettingsDictionary
+                      config={config}
+                      onSave={async (newConfig) => {
+                        setConfig(newConfig);
+                        await saveConfig(newConfig);
+                      }}
+                    />
+                  )}
+                </div>
+              </div>
             )}
             {activeNav === 'provider' && (
               <ProviderPanel

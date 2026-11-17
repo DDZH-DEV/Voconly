@@ -21,7 +21,13 @@ tracing = "0.1"
 rdev = { version = "0.5", features = ["unstable_grab"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-# Windows 平台目前仅使用 rdev，不需要额外的 Windows API
+windows-sys = { version = "0.59", features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Gdi",
+  "Win32_System_LibraryLoader",
+  "Win32_UI_Input",
+  "Win32_UI_WindowsAndMessaging",
+] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 core-graphics = "0.24"
