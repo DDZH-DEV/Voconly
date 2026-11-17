@@ -384,14 +384,32 @@ export default function FloatPanelApp() {
 
   // 更新显示文本（从 segments Map 合并）
   // 注意：这个函数用于 Final 事件更新，Partial 事件有自己的展开逻辑
+  // 中文相邻片段不加空格（与后端 append_transcript_segment 一致）
+  const joinSegmentTexts = useCallback((texts: string[]) => {
+    const isCjk = (ch: string) => /[\u3000-\u303f\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef]/.test(ch);
+    let out = '';
+    for (const raw of texts) {
+      const seg = raw.trim();
+      if (!seg) continue;
+      if (out) {
+        const left = out[out.length - 1];
+        const right = seg[0];
+        const needSpace = left && right && !/\s/.test(left) && !/\s/.test(right) && !(isCjk(left) && isCjk(right));
+        if (needSpace) out += ' ';
+      }
+      out += seg;
+    }
+    return out;
+  }, []);
+
   const updateDisplayText = useCallback(() => {
     const segments = segmentsRef.current;
     const sortedIndexes = Array.from(segments.keys()).sort((a, b) => a - b);
     const texts = sortedIndexes.map(idx => segments.get(idx)?.text || '').filter(t => t);
-    const displayText = texts.join(' ');
+    const displayText = joinSegmentTexts(texts);
     setPreviewText(displayText);
     setPreviewVisible(displayText.length > 0);
-  }, []);
+  }, [joinSegmentTexts]);
 
   // LLM 错误状态
   const [llmError, setLlmError] = useState<LlmErrorState>({
@@ -1065,7 +1083,7 @@ export default function FloatPanelApp() {
         const segments = segmentsRef.current;
         const sortedIndexes = Array.from(segments.keys()).sort((a, b) => a - b);
         const texts = sortedIndexes.map(idx => segments.get(idx)?.text || '').filter(t => t);
-        const displayText = texts.join(' ');
+        const displayText = joinSegmentTexts(texts);
 
         if (displayText.length > 0) {
           // 首次收到文字时，自动展开窗口（如果用户未手动折叠）

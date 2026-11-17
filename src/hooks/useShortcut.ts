@@ -1,7 +1,7 @@
 import { useEffect, useCallback, useState, useRef } from 'react';
 import type { Scene } from '../types';
 import { createLogger } from '../services/log';
-import { mapRawCodeToKeyName, formatShortcut } from '../utils/keyboard';
+import { mapRawCodeToKeyName, formatShortcut, isMouseShortcutKey } from '../utils/keyboard';
 
 // 创建日志记录器
 const log = createLogger('Shortcut');
@@ -249,6 +249,9 @@ export function useShortcut(options: UseShortcutOptions = {}): UseShortcutReturn
   // 外部录音状态的 ref（用于实时访问）
   const externalIsRecordingRef = useRef(externalIsRecording);
   externalIsRecordingRef.current = externalIsRecording;
+
+  // 鼠标按住说话（PTT）：按下开始，松开结束并写入目标输入框
+  const mousePttActiveRef = useRef<string | null>(null);
 
   // 回调 ref
   const onShortcutTriggeredRef = useRef(onShortcutTriggered);
@@ -508,7 +511,19 @@ export function useShortcut(options: UseShortcutOptions = {}): UseShortcutReturn
     }
   }, [handleShortcutMatch, isPrefixOfOtherShortcut, cancelPendingSingleKey]);
 
-  // 处理键盘事件
+  // 查找「纯鼠标键」场景绑定（如 Mouse4），用于按住说话
+  const findPureMouseBinding = useCallback((keyName: string): { shortcut: string; sceneId: string } | null => {
+    if (!isMouseShortcutKey(keyName)) return null;
+    for (const [shortcut, sceneId] of shortcutToSceneRef.current.entries()) {
+      const keys = parseShortcutKeys(shortcut);
+      if (keys.length === 1 && keys[0] === keyName) {
+        return { shortcut, sceneId };
+      }
+    }
+    return null;
+  }, []);
+
+  // 处理键盘/鼠标事件
   const handleKeyEvent = useCallback((payload: KeyEventPayload) => {
     // 添加详细日志追踪事件接收
     log.debug(`[handleKeyEvent] 📥 收到键盘事件: keycode=${payload.keycode}, rawCode=${payload.rawCode}, eventType=${payload.eventType}`);
@@ -530,6 +545,39 @@ export function useShortcut(options: UseShortcutOptions = {}): UseShortcutReturn
     }
 
     log.debug(`键盘事件: ${keyName} (${eventType})`);
+
+    // ===== 鼠标按住说话：按下开始，松开结束并粘贴到当前输入框 =====
+    const mouseBinding = findPureMouseBinding(keyName);
+    if (mouseBinding) {
+      if (eventType === 'down') {
+        if (!relevantKeysRef.current.has(keyName)) return;
+        const wasPressed = pressedKeysRef.current.has(keyName);
+        pressedKeysRef.current.add(keyName);
+        if (wasPressed) return;
+
+        // 仅在空闲时开始；录音中忽略再次按下（避免变成切换）
+        if (!externalIsRecordingRef.current && mousePttActiveRef.current !== mouseBinding.sceneId) {
+          log.info(`[Shortcut] 🖱️ 鼠标PTT按下，开始录音: ${mouseBinding.shortcut} -> ${mouseBinding.sceneId}`);
+          mousePttActiveRef.current = mouseBinding.sceneId;
+          triggerShortcut(mouseBinding.sceneId, false);
+        }
+        return;
+      }
+
+      if (eventType === 'up') {
+        pressedKeysRef.current.delete(keyName);
+        const activeSceneId = mousePttActiveRef.current;
+        // 松开：若本轮由该鼠标键按下启动，或当前正在录音，则结束并走粘贴流程
+        if (activeSceneId === mouseBinding.sceneId || externalIsRecordingRef.current) {
+          log.info(`[Shortcut] 🖱️ 鼠标PTT松开，结束录音并写入输入框: ${mouseBinding.shortcut}`);
+          mousePttActiveRef.current = null;
+          // 不走 500ms 防抖 / 双击逻辑，直接结束
+          triggerShortcut(mouseBinding.sceneId, false);
+        }
+        return;
+      }
+      return;
+    }
 
     if (eventType === 'down') {
       // 【修复】只记录相关键：出现在用户配置的快捷键中的键
@@ -559,7 +607,7 @@ export function useShortcut(options: UseShortcutOptions = {}): UseShortcutReturn
       // 按键释放
       pressedKeysRef.current.delete(keyName);
     }
-  }, [checkShortcutMatch, cancelPendingSingleKey]);
+  }, [checkShortcutMatch, cancelPendingSingleKey, findPureMouseBinding, triggerShortcut]);
 
   // 初始化 keyhook 监听
   const initializeKeyhook = useCallback(async () => {

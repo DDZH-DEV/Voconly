@@ -47,6 +47,64 @@ const MAX_PARALLEL_RECOGNITIONS: usize = 1;
 /// 待处理任务队列最大容量
 const MAX_PENDING_QUEUE_SIZE: usize = 8;
 
+/// VAD 按停顿切段后，SenseVoice 等模型的 ITN 常把每一段当成完整句子并在段尾加「。」。
+/// 去掉段尾句读类标点，避免「每次停顿都冒出一个句号」。
+fn strip_vad_segment_terminal_punct(text: &str) -> String {
+    let trimmed = text.trim_end();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+
+    let mut chars: Vec<char> = trimmed.chars().collect();
+    while let Some(c) = chars.last().copied() {
+        if matches!(c, '。' | '．' | '.' | '！' | '!' | '？' | '?' | '…' | '⋯') {
+            chars.pop();
+            // 去掉标点后再吃掉尾部空白
+            while chars.last().is_some_and(|c| c.is_whitespace()) {
+                chars.pop();
+            }
+        } else {
+            break;
+        }
+    }
+
+    chars.into_iter().collect::<String>().trim_end().to_string()
+}
+
+fn is_cjk_char(c: char) -> bool {
+    matches!(c,
+        '\u{4E00}'..='\u{9FFF}'   // CJK Unified
+        | '\u{3400}'..='\u{4DBF}' // CJK Extension A
+        | '\u{F900}'..='\u{FAFF}' // CJK Compatibility
+        | '\u{3000}'..='\u{303F}' // CJK Symbols/Punctuation
+        | '\u{FF00}'..='\u{FFEF}' // Fullwidth forms
+    )
+}
+
+/// 拼接 VAD 片段：中文相邻不加空格，拉丁词边界才加空格。
+fn append_transcript_segment(preview: &mut String, segment: &str) {
+    let seg = segment.trim();
+    if seg.is_empty() {
+        return;
+    }
+    if !preview.is_empty() {
+        let left = preview.chars().next_back();
+        let right = seg.chars().next();
+        let need_space = match (left, right) {
+            (Some(l), Some(r)) => {
+                !l.is_whitespace()
+                    && !r.is_whitespace()
+                    && !(is_cjk_char(l) && is_cjk_char(r))
+            }
+            _ => false,
+        };
+        if need_space {
+            preview.push(' ');
+        }
+    }
+    preview.push_str(seg);
+}
+
 // ============================================================================
 // Partial/Final 事件结构定义
 // ============================================================================
@@ -653,6 +711,15 @@ fn run_consumer(
                 total_ms as f64 / audio_ms.max(1) as f64
             );
 
+            // Partial/Final 都是按 VAD 片段识别，统一去掉段尾句号，提示框与最终粘贴一致
+            let raw_text = text;
+            let text = strip_vad_segment_terminal_punct(&raw_text);
+            if text != raw_text {
+                log::debug!(
+                    "[RecognitionTask] stripped terminal punct: {:?} -> {:?}",
+                    raw_text, text
+                );
+            }
             let result = RecognitionResult {
                 kind,
                 segment_index,
@@ -954,10 +1021,7 @@ fn run_consumer(
                     if !recognition.text.is_empty() {
                         if let Some(state) = app_handle.try_state::<crate::AppState>() {
                             if let Ok(mut preview) = state.preview_text.lock() {
-                                if !preview.is_empty() {
-                                    preview.push(' ');
-                                }
-                                preview.push_str(&recognition.text);
+                                append_transcript_segment(&mut preview, &recognition.text);
                                 log::info!("[Partial/Final] Appended to preview_text, total {} chars", preview.chars().count());
                             }
                         }
@@ -1267,10 +1331,7 @@ fn run_consumer(
                                         if !recognition.text.is_empty() {
                                             if let Some(state) = app_handle.try_state::<crate::AppState>() {
                                                 if let Ok(mut preview) = state.preview_text.lock() {
-                                                    if !preview.is_empty() {
-                                                        preview.push(' ');
-                                                    }
-                                                    preview.push_str(&recognition.text);
+                                                    append_transcript_segment(&mut preview, &recognition.text);
                                                     log::info!("[Stop] Appended to preview_text: {}", recognition.text);
                                                 }
                                             }
@@ -1597,5 +1658,38 @@ impl FrameResampler {
 
             callback(&output_buffer);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::strip_vad_segment_terminal_punct;
+
+    #[test]
+    fn strips_chinese_period_from_pause_segments() {
+        assert_eq!(strip_vad_segment_terminal_punct("把这个。"), "把这个");
+        assert_eq!(strip_vad_segment_terminal_punct("写入到。"), "写入到");
+        assert_eq!(
+            strip_vad_segment_terminal_punct("具体的。输入框区。"),
+            "具体的。输入框区"
+        );
+    }
+
+    #[test]
+    fn strips_english_and_mixed_terminals() {
+        assert_eq!(strip_vad_segment_terminal_punct("hello world."), "hello world");
+        assert_eq!(strip_vad_segment_terminal_punct("你好吗？"), "你好吗");
+        assert_eq!(strip_vad_segment_terminal_punct("太好了！"), "太好了");
+        assert_eq!(strip_vad_segment_terminal_punct("等等…"), "等等");
+    }
+
+    #[test]
+    fn keeps_text_without_terminal_punct() {
+        assert_eq!(
+            strip_vad_segment_terminal_punct("它这里是能实时输入的"),
+            "它这里是能实时输入的"
+        );
+        assert_eq!(strip_vad_segment_terminal_punct(""), "");
+        assert_eq!(strip_vad_segment_terminal_punct("   "), "");
     }
 }

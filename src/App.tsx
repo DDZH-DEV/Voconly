@@ -335,6 +335,12 @@ function App() {
   // Keep a ref to the recorder for use in callbacks (avoids closure stale state)
   const recorderRef = useRef<ReturnType<typeof useRecorder> | null>(null);
 
+  // Keep track of shortcut processing state
+  const isProcessingShortcutRef = useRef(false);
+  // 鼠标PTT：按下启动尚未完成时又松开，排队在启动成功后立刻停止并粘贴到当前输入框
+  const pendingStopAfterStartRef = useRef(false);
+  const shortcutPhaseRef = useRef<'idle' | 'starting' | 'recording' | 'stopping'>('idle');
+
   // Keep currentScene in a ref for use in callbacks
   const currentSceneRef = useRef<Scene | null>(null);
   // 双击跳过 LLM 标记
@@ -468,6 +474,8 @@ function App() {
         }
         // Also reset the shortcut processing flag
         isProcessingShortcutRef.current = false;
+        pendingStopAfterStartRef.current = false;
+        shortcutPhaseRef.current = 'idle';
         // 清空分段转录相关的缓存
         isSegmentTranscribeActiveRef.current = false;
         streamingTextRef.current = '';
@@ -511,6 +519,8 @@ function App() {
         }
         // 重置快捷键处理标记
         isProcessingShortcutRef.current = false;
+        pendingStopAfterStartRef.current = false;
+        shortcutPhaseRef.current = 'idle';
         // 清空分段转录缓存
         isSegmentTranscribeActiveRef.current = false;
         streamingTextRef.current = '';
@@ -573,6 +583,8 @@ function App() {
             recorderRef.current.cancel();
           }
           isProcessingShortcutRef.current = false;
+          pendingStopAfterStartRef.current = false;
+          shortcutPhaseRef.current = 'idle';
           isSegmentTranscribeActiveRef.current = false;
           streamingTextRef.current = '';
 
@@ -1422,11 +1434,19 @@ function App() {
     }
   }, [showFloatPanelStatus, hideFloatPanelStatus, config]);
 
-  // Keep track of shortcut processing state
-  const isProcessingShortcutRef = useRef(false);
-
   // Handle shortcut triggered - start/stop recording
+  // 结束后会走 workflow → get_preview_text → typeTextSafe，把提示框结果粘贴进当前焦点输入框
   const handleShortcutTriggered = useCallback(async (sceneId: string, skipLlm: boolean) => {
+    const currentRecorder = recorderRef.current;
+    const wantsStop = !!(currentRecorder?.isRecording || shortcutPhaseRef.current === 'starting' || shortcutPhaseRef.current === 'recording');
+
+    // 启动过程中收到结束请求（典型：鼠标按下后很快松开）→ 排队停止
+    if (isProcessingShortcutRef.current && shortcutPhaseRef.current === 'starting' && wantsStop) {
+      log.info('[HANDLE_SHORTCUT] Start in progress, queue stop-after-start (mouse PTT release)');
+      pendingStopAfterStartRef.current = true;
+      return;
+    }
+
     // Prevent duplicate shortcut processing
     if (isProcessingShortcutRef.current) {
       log.warn('[HANDLE_SHORTCUT] Shortcut already processing, ignoring duplicate');
@@ -1440,6 +1460,7 @@ function App() {
     if (!scene) {
       log.error(`Scene not found: ${sceneId}`);
       isProcessingShortcutRef.current = false;
+      shortcutPhaseRef.current = 'idle';
       return;
     }
 
@@ -1456,6 +1477,7 @@ function App() {
         title: t('toast.modelDownloading', { name: model?.name || config?.globalModelConfig?.asrModel?.modelId }),
       });
       isProcessingShortcutRef.current = false;
+      shortcutPhaseRef.current = 'idle';
       return;
     }
 
@@ -1465,17 +1487,18 @@ function App() {
     skipLlmRef.current = skipLlm;
 
     // Use ref to get current recorder state (avoids closure stale state)
-    const currentRecorder = recorderRef.current;
     if (!currentRecorder) {
       log.error('[HANDLE_SHORTCUT] recorderRef.current is null');
       isProcessingShortcutRef.current = false;
+      shortcutPhaseRef.current = 'idle';
       return;
     }
 
-    log.info(`[HANDLE_SHORTCUT] currentRecorder.isRecording: ${currentRecorder.isRecording}`);
+    log.info(`[HANDLE_SHORTCUT] currentRecorder.isRecording: ${currentRecorder.isRecording}, phase: ${shortcutPhaseRef.current}`);
 
     // Toggle recording: if not recording, start; if recording, stop
-    if (currentRecorder.isRecording) {
+    if (currentRecorder.isRecording || shortcutPhaseRef.current === 'recording') {
+      shortcutPhaseRef.current = 'stopping';
       log.info('[HANDLE_SHORTCUT] Stopping recording with optimistic UI...');
       // 1. Immediately show "transcribing" UI (Optimistic UI)
       // 传入基本的 progressInfo 确保进度条能正确初始化，后续 workflow 会更新精确预估
@@ -1496,7 +1519,10 @@ function App() {
       } catch (error) {
         log.error(`[HANDLE_SHORTCUT] stop() failed with error: ${error}`);
       }
+      shortcutPhaseRef.current = 'idle';
     } else {
+      shortcutPhaseRef.current = 'starting';
+      pendingStopAfterStartRef.current = false;
       log.info('[HANDLE_SHORTCUT] Starting recording with optimistic UI...');
       // 1. Immediately show float panel (Optimistic UI)
       // 【修复】传入配置中的 segment_transcribe 值,确保状态指示器正确显示
@@ -1522,19 +1548,33 @@ function App() {
         setPendingModelName(model?.name || config?.globalModelConfig?.asrModel?.modelId || '');
         setShowModelDialog(true);
         isProcessingShortcutRef.current = false;
+        shortcutPhaseRef.current = 'idle';
+        pendingStopAfterStartRef.current = false;
         return;
       }
 
-            const success = await currentRecorder.start(scene.id);
+      const success = await currentRecorder.start(scene.id);
       if (success) {
+        shortcutPhaseRef.current = 'recording';
         // 3. 注册 ESC 取消快捷键（录音成功后）
         invoke('register_esc_cancel')
           .then(() => log.debug('ESC cancel shortcut registered'))
           .catch((err) => log.error(`Failed to register ESC cancel: ${err}`));
+
+        // 鼠标PTT：启动完成前已松开 → 立刻停止，走识别+粘贴到当前输入框
+        if (pendingStopAfterStartRef.current) {
+          pendingStopAfterStartRef.current = false;
+          log.info('[HANDLE_SHORTCUT] Flushing queued stop after start (mouse PTT)');
+          isProcessingShortcutRef.current = false;
+          await handleShortcutTriggered(sceneId, skipLlm);
+          return;
+        }
       } else {
         // 录音失败，隐藏面板
         log.error('Failed to start recording');
         hideFloatPanelStatus('recording-start-failed');
+        shortcutPhaseRef.current = 'idle';
+        pendingStopAfterStartRef.current = false;
       }
     }
 

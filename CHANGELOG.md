@@ -1,4 +1,32 @@
 # Changelog
+## [0.5.32] - 2026-11-17
+
+### 体验优化
+1. **去掉停顿切段带来的多余句号**：VAD 按停顿分段后，不再把每段末尾的「。」等句读标点拼进提示框/最终输入。
+2. 中文片段合并时不再插入多余空格。
+
+---
+
+### Improvements
+1. **Strip pause-induced periods** between VAD segments so float preview and pasted text no longer get a `。` after every hesitation.
+2. CJK segment joining no longer inserts unnecessary spaces.
+
+---
+
+## [0.5.31] - 2026-11-17
+
+### 体验优化
+1. **鼠标按键改为按住说话（PTT）**：按下开始录音，松开结束，并将提示框中的识别结果粘贴到当前焦点输入框（如 Cursor）。
+2. 修复松开过快时启动尚未完成导致无法结束/粘贴的问题（启动中排队停止，成功后立刻走识别+写入）。
+
+---
+
+### Improvements
+1. **Mouse buttons are press-to-talk**: press to start, release to stop and paste the float-panel transcript into the focused input (e.g. Cursor).
+2. Fixed release-during-start race so stop is queued and paste still runs after recording starts.
+
+---
+
 ## [0.5.30] - 2026-11-17
 
 ### 新功能
