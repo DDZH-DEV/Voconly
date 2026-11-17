@@ -1032,16 +1032,20 @@ pub fn save_config(
     log::info!("[save_config] Called with config");
     log::info!("[save_config] Scenes: {:?}", config.scenes);
 
-    // 保留内存中的 custom_asr_model_dirs（前端不维护这个字段）
-    let custom_dirs = {
+    // 保留内存中由独立面板维护的字段，避免前端主配置回写时冲掉
+    // - custom_asr_model_dirs：导入模型目录
+    // - text_replacement：设置页「文本替换」经 save_replacement_config 写入，主 AppConfig 往返常缺此字段
+    let (custom_dirs, text_replacement) = {
         let memory_config = app_services
             .config
             .lock()
             .map_err(|e| format!("Failed to lock config: {}", e))?;
-        memory_config.custom_asr_model_dirs.clone()
+        (
+            memory_config.custom_asr_model_dirs.clone(),
+            memory_config.text_replacement.clone(),
+        )
     };
 
-    // 如果前端传递的配置没有自定义目录，使用内存中的值
     let mut config = config;
     if config.custom_asr_model_dirs.is_empty() && !custom_dirs.is_empty() {
         log::info!(
@@ -1049,6 +1053,15 @@ pub fn save_config(
             custom_dirs
         );
         config.custom_asr_model_dirs = custom_dirs;
+    }
+
+    // 始终以内存中的文本替换为准（前端 save_config 路径不拥有该字段）
+    if config.text_replacement != text_replacement {
+        log::info!(
+            "[save_config] 保留内存中的 text_replacement（{} 条规则），避免被主配置回写清空",
+            text_replacement.rules.len()
+        );
+        config.text_replacement = text_replacement;
     }
 
     // Use the internal helper function

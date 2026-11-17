@@ -1,5 +1,5 @@
 import { invoke } from '../utils/tauri';
-import type { AppConfig, Model, Scene, BackendType, LlmConfig, LlmProviderConfig, LlmProfile, LlmProviderInstance, GlobalModelConfig } from '../types';
+import type { AppConfig, Model, Scene, BackendType, LlmConfig, LlmProviderConfig, LlmProfile, LlmProviderInstance, GlobalModelConfig, TextReplacementConfig } from '../types';
 
 // ============== Rust 数据结构 (与 Rust 后端完全匹配，camelCase) ==============
 
@@ -92,6 +92,7 @@ interface RustAppConfig {
   llmPromptPresets?: RustUserPromptPresets;
   llmProviders?: Record<string, RustLlmProviderInstance>;
   userDictionary?: RustUserDictionary;
+  textReplacement?: TextReplacementConfig;
   autoStart?: boolean;
   minimizeToTrayOnStartup?: boolean;
   defaultMicrophone?: string;
@@ -259,6 +260,7 @@ function convertConfigFromRust(rust: RustAppConfig): AppConfig {
       Object.entries(rust.llmProviders).map(([key, value]) => [key, convertLlmProviderInstanceFromRust(value)])
     ) : undefined,
     userDictionary: rust.userDictionary,
+    textReplacement: rust.textReplacement,
     autoStart: rust.autoStart,
     minimizeToTrayOnStartup: rust.minimizeToTrayOnStartup,
     defaultMicrophone: rust.defaultMicrophone,
@@ -309,6 +311,7 @@ function convertConfigToRust(config: AppConfig): RustAppConfig {
       Object.entries(config.llmProviders).map(([key, value]) => [key, convertLlmProviderInstanceToRust(value)])
     ) : undefined,
     userDictionary: config.userDictionary,
+    textReplacement: config.textReplacement,
     autoStart: config.autoStart,
     minimizeToTrayOnStartup: config.minimizeToTrayOnStartup,
     defaultMicrophone: config.defaultMicrophone,

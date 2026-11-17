@@ -1,4 +1,44 @@
 # Changelog
+## [0.5.35] - 2026-11-17
+
+### 修复
+1. **文本替换规则被主配置回写清空**：保存场景/其它设置时不再冲掉已导入的替换规则；导入改为立即落盘。
+
+---
+
+### Fixes
+1. **Preserve text replacement rules** when main `save_config` runs; import now persists immediately.
+
+---
+
+## [0.5.34] - 2026-11-17
+
+### 体验优化
+1. **默认折叠预览文字框**，录音中不再自动撑开；仅保留「录入中」胶囊，需要时可手动展开。
+2. **关闭录音中 Partial 高频识别**，仅在停顿/结束时 Final，减轻 ASR 负载、加快说完即贴。
+
+---
+
+### Improvements
+1. **Preview text area collapsed by default**; no auto-expand during recording (capsule status bar only).
+2. **Disable Partial ASR during recording**; keep Final on VAD pause/stop for paste via `preview_text`.
+
+---
+
+## [0.5.33] - 2026-11-17
+
+### 体验优化
+1. **修复文本替换连环膨胀**：如 `p4 → sila-p4c5-62`，不再把替换结果里的 `p4` 再次替换成 `sila-sila-p4c5-62c5-62`。
+2. **缩短说完后的假「识别中」进度**：分段识别已完成时不再用整段录音时长空转进度条。
+
+---
+
+### Improvements
+1. **Fix cascading text replacement** when the replacement contains its own pattern (e.g. `p4` → `sila-p4c5-62`).
+2. **Skip fake ASR progress** after stop when streaming transcription already finished (no more `0 || totalDuration` bar).
+
+---
+
 ## [0.5.32] - 2026-11-17
 
 ### 体验优化

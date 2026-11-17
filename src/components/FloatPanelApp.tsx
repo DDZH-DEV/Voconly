@@ -292,13 +292,14 @@ export default function FloatPanelApp() {
   const [isMicrophoneInitializing, setIsMicrophoneInitializing] = useState(false);
 
   // 预览窗口折叠状态（用户偏好，存储在 localStorage）
-  // 默认展开（false = 不折叠，true = 折叠）
+  // 默认折叠：不自动撑开文字区，减轻窗口动画与干扰；用户可手动展开
   const [previewCollapsed, setPreviewCollapsed] = useState(() => {
     try {
       const stored = localStorage.getItem('voconly-preview-collapsed');
+      if (stored === null) return true;
       return stored === 'true';
     } catch {
-      return false;
+      return true;
     }
   });
 
@@ -445,7 +446,6 @@ export default function FloatPanelApp() {
   const [shouldShowPreviewText, setShouldShowPreviewText] = useState(true);
 
   // 是否隐藏状态栏（在调整窗口过程中隐藏，避免位置跳动）
-  const [hideStatusBar, setHideStatusBar] = useState(false);
 
   // 追踪是否已自动展开窗口（首次收到文字时）
   const hasAutoExpandedRef = useRef(false);
@@ -645,7 +645,7 @@ export default function FloatPanelApp() {
             // 重置编辑标记
             hasUserEditedRef.current = false;
             isEditingRef.current = false;
-            // 重置自动展开标记，下次收到文字时可以自动展开
+            // 重置标记（预览默认折叠，不再自动撑开）
             hasAutoExpandedRef.current = false;
             // 【新增】重置音频缓存状态
             setIsAudioBuffered(false);
@@ -846,60 +846,8 @@ export default function FloatPanelApp() {
           log.debug(`[Preview] Processing late preview-text-update (status is transcribing, window already expanded)`);
         }
 
-        // 首次收到文字时，自动展开窗口（如果用户未手动折叠）
-        // 采用"占位先行"策略：先渲染空预览区，再调窗口变大，避免文字在小窗口中闪现
-        if (!hasAutoExpandedRef.current && event.payload.fullText.length > 0) {
-          hasAutoExpandedRef.current = true;
-          const userCollapsed = localStorage.getItem('voconly-preview-collapsed') === 'true';
-          if (!userCollapsed) {
-            // 立即设置展开状态 → React 渲染空预览区占位（无文字）
-            setIsExpandingWindow(true);
-            setShouldShowPreviewText(false); // 隐藏文字，等窗口变大后再显示
-            // 暂存文字，等窗口变大后再渲染
-            pendingTextRef.current = event.payload.fullText;
-            log.debug(`[窗口展开] 设置 isExpandingWindow=true，文字暂存: ${event.payload.fullText.length} chars`);
-
-            // 【修复】立即结束转录等待状态，绿点变回红色
-            // 不依赖异步回调，确保状态及时更新
-            log.debug(`[状态指示器] 转录结果返回（首次展开），立即设置 isAwaitingTranscribe=false`);
-            setIsAwaitingTranscribe(false);
-
-            // 延迟调窗口（等 React 渲染完成，两帧确保 DOM 更新）
-            requestAnimationFrame(() => {
-              requestAnimationFrame(() => {
-                invoke('set_float_panel_height', { expanded: true, previewHeight: getPreviewHeight() })
-                  .then(() => {
-                    log.debug(`[窗口高度] 窗口已变大，现在填充文字`);
-                    // 窗口变大后，从暂存区填充文字到 DOM
-                    const pendingText = pendingTextRef.current;
-                    if (pendingText) {
-                      setPreviewText(pendingText);
-                      setPreviewVisible(true);
-                      pendingTextRef.current = ''; // 清空暂存
-                    }
-                    setIsExpandingWindow(false);
-                    setShouldShowPreviewText(true); // 显示文字
-                  })
-                  .catch((e) => {
-                    log.error(`[窗口高度] 自动展开失败: ${e}`);
-                    // 失败时也填充文字（降级处理）
-                    const pendingText = pendingTextRef.current;
-                    if (pendingText) {
-                      setPreviewText(pendingText);
-                      setPreviewVisible(true);
-                      pendingTextRef.current = '';
-                    }
-                    setIsExpandingWindow(false);
-                    setShouldShowPreviewText(true); // 显示文字
-                  });
-              });
-            });
-            // 提前返回，等窗口变大后再处理文字
-            return;
-          } else {
-            log.debug(`[窗口高度] 用户已折叠，不自动展开`);
-          }
-        }
+        // 不自动撑开预览框（仅胶囊「录入中」）；用户手动展开后才显示文字区
+        hasAutoExpandedRef.current = true;
 
         const domEl = previewTextRef.current;
         if (!domEl) {
@@ -983,55 +931,8 @@ export default function FloatPanelApp() {
         //console.log(`[STREAMING] ✅✅✅ Received streaming-text-update: ${JSON.stringify(event.payload)}`);
         //log.info(`[STREAMING] Received streaming-text-update: ${event.payload.displayText.length} chars, isFinal=${event.payload.isFinal}`);
 
-        // 首次收到文字时，自动展开窗口（如果用户未手动折叠）
-        const shouldAutoExpand = !hasAutoExpandedRef.current && event.payload.displayText.length > 0;
-        console.log(`[STREAMING] shouldAutoExpand=${shouldAutoExpand}, hasAutoExpanded=${hasAutoExpandedRef.current}, textLen=${event.payload.displayText.length}`);
-
-        if (shouldAutoExpand) {
-          hasAutoExpandedRef.current = true;
-          const userCollapsed = localStorage.getItem('voconly-preview-collapsed') === 'true';
-          console.log(`[STREAMING] userCollapsed=${userCollapsed}`);
-
-          if (!userCollapsed) {
-            // 立即设置展开状态 → React 渲染空预览区占位（无文字）
-            setIsExpandingWindow(true);
-            setShouldShowPreviewText(false); // 隐藏文字，等窗口变大后再显示
-            pendingTextRef.current = event.payload.displayText;
-            log.info(`[STREAMING] 窗口展开开始，文字暂存: ${event.payload.displayText.length} chars`);
-
-            // 延迟调窗口（等 React 渲染完成，两帧确保 DOM 更新）
-            requestAnimationFrame(() => {
-              requestAnimationFrame(() => {
-                invoke('set_float_panel_height', { expanded: true, previewHeight: getPreviewHeight() })
-                  .then(() => {
-                    log.info(`[STREAMING] 窗口已变大，现在填充文字`);
-                    const pendingText = pendingTextRef.current;
-                    if (pendingText) {
-                      setPreviewText(pendingText);
-                      setPreviewVisible(true);
-                      pendingTextRef.current = '';
-                    }
-                    setIsExpandingWindow(false);
-                    setShouldShowPreviewText(true);
-                  })
-                  .catch((e) => {
-                    log.error(`[STREAMING] 自动展开失败: ${e}`);
-                    const pendingText = pendingTextRef.current;
-                    if (pendingText) {
-                      setPreviewText(pendingText);
-                      setPreviewVisible(true);
-                      pendingTextRef.current = '';
-                    }
-                    setIsExpandingWindow(false);
-                    setShouldShowPreviewText(true);
-                  });
-              });
-            });
-            return;
-          }
-        }
-
-        // 已展开或用户手动折叠，直接更新文字
+        // 不自动撑开预览框；仅更新文字状态（折叠时不占高度）
+        hasAutoExpandedRef.current = true;
         console.log(`[STREAMING] 直接更新文字: ${event.payload.displayText.length} chars`);
         setPreviewText(event.payload.displayText);
         setPreviewVisible(true);
@@ -1086,49 +987,10 @@ export default function FloatPanelApp() {
         const displayText = joinSegmentTexts(texts);
 
         if (displayText.length > 0) {
-          // 首次收到文字时，自动展开窗口（如果用户未手动折叠）
-          if (!hasAutoExpandedRef.current) {
-            hasAutoExpandedRef.current = true;
-            const userCollapsed = localStorage.getItem('voconly-preview-collapsed') === 'true';
-            if (!userCollapsed) {
-              log.debug(`[Streaming] 首次 Partial 结果，展开药丸: ${displayText.length} chars`);
-
-              // 【关键】在调整窗口过程中，隐藏状态栏，避免位置跳动
-              setHideStatusBar(true);
-              setIsExpandingWindow(true);
-              setShouldShowPreviewText(false);
-              pendingTextRef.current = displayText;
-
-              // 延迟调窗口（等 React 渲染完成，两帧确保 DOM 更新）
-              requestAnimationFrame(() => {
-                requestAnimationFrame(() => {
-                  invoke('set_float_panel_height', { expanded: true, previewHeight: getPreviewHeight() })
-                    .then(() => {
-                      log.debug(`[Streaming] 窗口已变大，现在填充文字并显示状态栏`);
-                      const pendingText = pendingTextRef.current;
-                      if (pendingText) {
-                        setPreviewText(pendingText);
-                        setPreviewVisible(true);
-                        pendingTextRef.current = '';
-                      }
-                      setIsExpandingWindow(false);
-                      setShouldShowPreviewText(true);
-                      // 窗口调整完成，显示状态栏
-                      setHideStatusBar(false);
-                    })
-                    .catch((e) => {
-                      log.error(`[Streaming] 自动展开失败: ${e}`);
-                      // 失败时也要显示状态栏
-                      setHideStatusBar(false);
-                    });
-                });
-              });
-            }
-          } else {
-            // 药丸已展开，直接更新文字
-            setPreviewText(displayText);
-            setPreviewVisible(true);
-          }
+          // 不自动撑开预览框；仅更新文字（用户手动展开后可见）
+          hasAutoExpandedRef.current = true;
+          setPreviewText(displayText);
+          setPreviewVisible(true);
         }
       }).catch((e) => {
         log.error(`Failed to listen streaming-partial-update: ${e}`);
@@ -1279,22 +1141,32 @@ export default function FloatPanelApp() {
 
       estimatedTimeRef.current = newEstimatedTime;
     } else if (state.status === 'transcribing') {
-      // 使用默认值预估转录时间
-      const defaultRtf = state.device === 'GPU' ? 0.4 : 2.5;
-      const duration = state.audioDuration || 1;
-      let totalTime = duration * defaultRtf;
+      // audioDuration=0：分段识别已完成，不再假装还有整段 ASR
+      const duration = state.audioDuration && state.audioDuration > 0 ? state.audioDuration : 0;
+      let totalTime = 0;
 
-      log.debug(`[ESTIMATE] Using defaults: device=${state.device}, defaultRtf=${defaultRtf}, duration=${duration}s, baseTime=${duration * defaultRtf}s`);
+      if (duration > 0) {
+        const defaultRtf = state.device === 'GPU' ? 0.4 : 2.5;
+        totalTime = duration * defaultRtf;
+        log.debug(`[ESTIMATE] Using defaults: device=${state.device}, defaultRtf=${defaultRtf}, duration=${duration}s, baseTime=${totalTime}s`);
+      } else {
+        log.debug(`[ESTIMATE] No pending ASR audio (audioDuration=0), skip ASR time estimate`);
+      }
 
       // 加上 LLM 预估时间（仅当未双击跳过）
       if (state.hasLlmProfile && state.llmModelId && !state.skipLlm) {
-        const textLen = state.textLen || Math.round(duration * 15);
+        const textLen = state.textLen || (duration > 0 ? Math.round(duration * 15) : 50);
         const llmInfo = estimateLlmTime(state.llmModelId, textLen);
         totalTime += llmInfo.estimatedTime;
         hasLlmConfigRef.current = true;
         log.debug(`[ESTIMATE] LLM added: model=${state.llmModelId}, textLen=${textLen}, llmTime=${llmInfo.estimatedTime}s, total=${totalTime}s`);
       } else {
         hasLlmConfigRef.current = false;
+      }
+
+      // 无 ASR、无 LLM：给极短预估，避免 elapsed/125 慢爬到 60%
+      if (totalTime <= 0) {
+        totalTime = 0.15;
       }
 
       estimatedTimeRef.current = totalTime * 1000;
@@ -1618,8 +1490,6 @@ export default function FloatPanelApp() {
         {showFusedPanel && <div className="divider-line" />}
 
         {/* 状态区域 - 原药丸内容 */}
-        {/* 在调整窗口过程中隐藏状态栏，避免位置跳动 */}
-        {!hideStatusBar && (
           <div className={`status-area ${showFusedPanel ? 'fused' : ''}`}>
           {/* 进度背景 - 使用 transform: scaleX 实现，不依赖父元素宽度计算 */}
           {showProgress && (
@@ -1704,7 +1574,6 @@ export default function FloatPanelApp() {
             )}
           </div>
         </div>
-        )}
       </div>
     </div>
   );

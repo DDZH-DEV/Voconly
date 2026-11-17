@@ -41,6 +41,8 @@ export default function SettingsReplacement() {
 
   // 防抖定時器
   const saveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // 待落盘配置（卸载时冲刷，避免防抖窗口内切走丢数据）
+  const pendingConfigRef = useRef<TextReplacementConfig | null>(null);
 
   // 加載配置
   useEffect(() => {
@@ -62,32 +64,64 @@ export default function SettingsReplacement() {
     loadConfig();
   }, [showToast, t]);
 
-  // 保存配置（帶防抖與即時更新）
-  const updateAndSaveConfig = (newConfig: TextReplacementConfig, toastMsg?: string) => {
+  // 立即持久化（导入等关键操作不走防抖，避免关应用丢规则）
+  const persistConfig = async (newConfig: TextReplacementConfig, toastMsg?: string) => {
+    try {
+      await saveTextReplacementConfig(newConfig);
+      if (pendingConfigRef.current === newConfig) {
+        pendingConfigRef.current = null;
+      }
+      if (toastMsg) {
+        showToast({
+          type: 'success',
+          title: toastMsg,
+        });
+      }
+    } catch (err) {
+      log.error(`Failed to save config: ${err}`);
+      showToast({
+        type: 'error',
+        title: t('replacement.saveError'),
+      });
+    }
+  };
+
+  // 保存配置（帶防抖與即時更新；開關/排序等用防抖）
+  const updateAndSaveConfig = (newConfig: TextReplacementConfig, toastMsg?: string, immediate = false) => {
     setConfig(newConfig);
+    pendingConfigRef.current = newConfig;
 
     if (saveTimeoutRef.current) {
       clearTimeout(saveTimeoutRef.current);
+      saveTimeoutRef.current = null;
     }
 
-    saveTimeoutRef.current = setTimeout(async () => {
-      try {
-        await saveTextReplacementConfig(newConfig);
-        if (toastMsg) {
-          showToast({
-            type: 'success',
-            title: toastMsg,
-          });
-        }
-      } catch (err) {
-        log.error(`Failed to save config: ${err}`);
-        showToast({
-          type: 'error',
-          title: t('replacement.saveError'),
-        });
-      }
+    if (immediate) {
+      void persistConfig(newConfig, toastMsg);
+      return;
+    }
+
+    saveTimeoutRef.current = setTimeout(() => {
+      void persistConfig(newConfig, toastMsg);
     }, 400);
   };
+
+  // 卸载时冲刷未写出的防抖保存
+  useEffect(() => {
+    return () => {
+      if (saveTimeoutRef.current) {
+        clearTimeout(saveTimeoutRef.current);
+        saveTimeoutRef.current = null;
+      }
+      const pending = pendingConfigRef.current;
+      if (pending) {
+        pendingConfigRef.current = null;
+        void saveTextReplacementConfig(pending).catch((err) => {
+          log.error(`Failed to flush replacement config on unmount: ${err}`);
+        });
+      }
+    };
+  }, []);
 
   // 全局開關切換
   const handleToggleGlobal = () => {
@@ -195,7 +229,8 @@ export default function SettingsReplacement() {
       const updatedRules = [...deduplicated, ...config.rules];
       updateAndSaveConfig(
         { ...config, rules: updatedRules },
-        t('replacement.importSuccess', { count: deduplicated.length })
+        t('replacement.importSuccess', { count: deduplicated.length }),
+        true // 导入立即落盘，避免防抖窗口内退出导致丢失
       );
       setIsImportModalOpen(false);
       setImportJsonText('');

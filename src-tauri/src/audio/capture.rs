@@ -36,10 +36,6 @@ const HARD_THRESHOLD_SECS: f64 = 15.0;
 // Partial/Final 实时转录常量
 // ============================================================================
 
-/// Partial 识别触发间隔（样本数）
-/// 4000 样本 @ 16kHz = 0.25 秒
-const PARTIAL_INTERVAL_SAMPLES: usize = 4000;
-
 /// 最大并行识别任务数
 /// 单 Worker 模式：避免多线程竞争 Session 锁
 const MAX_PARALLEL_RECOGNITIONS: usize = 1;
@@ -601,9 +597,6 @@ fn run_consumer(
     /// 版本号计数器（递增，用于防止旧结果覆盖新结果）
     let mut recognition_version: u32 = 0;
 
-    /// 下一次 Partial 触发的样本位置
-    let mut next_partial_sample: usize = 0;
-
     /// 语音开始的样本位置
     let mut speech_start_sample: usize = 0;
 
@@ -829,40 +822,15 @@ fn run_consumer(
 
                         in_speech_segment = true;
 
-                        // ===== Partial/Final: 检测语音开始 =====
+                        // ===== Final: 检测语音开始（不再做 Partial 高频识别）=====
                         if !speech_started {
                             speech_started = true;
                             speech_start_sample = total_samples_processed;
-                            next_partial_sample = total_samples_processed + PARTIAL_INTERVAL_SAMPLES;
-                            log::debug!("[Partial/Final] Speech started at sample {}, next_partial={}", speech_start_sample, next_partial_sample);
+                            log::debug!("[Partial/Final] Speech started at sample {}", speech_start_sample);
                         }
 
-                        // ===== Partial/Final: 更新样本计数 =====
+                        // ===== Final: 更新样本计数 =====
                         total_samples_processed += added_len;
-
-                        // ===== Partial/Final: Partial 识别触发 =====
-                        if speech_started && total_samples_processed >= next_partial_sample {
-                            log::debug!("[Partial/Final] Partial trigger condition met: total_samples={}, next_partial={}",
-                                total_samples_processed, next_partial_sample);
-
-                            // 递增版本号
-                            recognition_version += 1;
-                            let task = RecognitionTask {
-                                samples: segment_buffer.clone(),
-                                kind: RecognitionKind::Partial,
-                                segment_index: partial_segment_index,
-                                version: recognition_version,
-                                start_ms: samples_to_ms(speech_start_sample),
-                                end_ms: samples_to_ms(total_samples_processed),
-                            };
-
-                            // 放入队列（同 index 替换，队列满时替换尾部）
-                            pending_queue.push(task);
-                            log::debug!("[Partial/Final] Queued partial recognition, index={}, version={}, buffer_len={}",
-                                partial_segment_index, recognition_version, segment_buffer.len());
-
-                            next_partial_sample += PARTIAL_INTERVAL_SAMPLES;
-                        }
 
                         let segment_duration = get_duration_secs(&segment_buffer);
                         log::debug!("[Streaming] Voice detected, added {} samples, segment_buffer now {} samples ({:.2}s)",
@@ -1075,10 +1043,9 @@ fn run_consumer(
                         v.lock().unwrap().reset();
                     }
 
-                    // ===== Partial/Final: 重置状态变量 =====
+                    // ===== Final: 重置状态变量 =====
                     partial_segment_index = 0;
                     recognition_version = 0;
-                    next_partial_sample = 0;
                     speech_start_sample = 0;
                     total_samples_processed = 0;
                     speech_started = false;
@@ -1449,10 +1416,9 @@ fn run_consumer(
                     segment_buffer.clear();
                     in_speech_segment = false;
 
-                    // ===== Partial/Final: 重置状态变量 =====
+                    // ===== Final: 重置状态变量 =====
                     partial_segment_index = 0;
                     recognition_version = 0;
-                    next_partial_sample = 0;
                     speech_start_sample = 0;
                     total_samples_processed = 0;
                     speech_started = false;

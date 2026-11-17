@@ -89,13 +89,7 @@ impl TextReplacementEngine {
                     match_case,
                     ..
                 } => {
-                    if *match_case {
-                        if current.contains(pattern) {
-                            current = current.replace(pattern, replacement);
-                        }
-                    } else {
-                        current = replace_case_insensitive(&current, pattern, replacement);
-                    }
+                    current = replace_literal(&current, pattern, replacement, *match_case);
                 }
                 CompiledRule::Regex {
                     regex, replacement, ..
@@ -124,19 +118,17 @@ impl TextReplacementEngine {
                     replacement,
                     match_case,
                 } => {
-                    let count = if *match_case {
-                        count_occurrences(&current, pattern)
+                    let before = current.clone();
+                    current = replace_literal(&current, pattern, replacement, *match_case);
+                    let count = if before == current {
+                        0
+                    } else if *match_case {
+                        count_occurrences_outside_replacement(&before, pattern, replacement, true)
                     } else {
-                        count_occurrences_case_insensitive(&current, pattern)
+                        count_occurrences_outside_replacement(&before, pattern, replacement, false)
                     };
 
                     if count > 0 {
-                        if *match_case {
-                            current = current.replace(pattern, replacement);
-                        } else {
-                            current = replace_case_insensitive(&current, pattern, replacement);
-                        }
-
                         matched_rules.push(RuleMatchTestResult {
                             rule_id: id.clone(),
                             pattern: pattern.clone(),
@@ -171,31 +163,59 @@ impl TextReplacementEngine {
     }
 }
 
-/// 大小寫不敏感的純文本替換
-fn replace_case_insensitive(text: &str, pattern: &str, replacement: &str) -> String {
+/// 純文本替換：若 replacement 自身含有 pattern（如 p4 → sila-p4c5-62），
+/// 跳過已是完整 replacement 片段內的二次匹配，避免 ASR+LLM 兩次套用時連環膨脹。
+fn replace_literal(text: &str, pattern: &str, replacement: &str, match_case: bool) -> String {
     if pattern.is_empty() || text.is_empty() {
         return text.to_string();
     }
 
-    let pattern_lower = pattern.to_lowercase();
-    let text_lower = text.to_lowercase();
-    let pattern_len = pattern.chars().count();
-
-    if !text_lower.contains(&pattern_lower) {
+    let text_chars: Vec<char> = text.chars().collect();
+    let pattern_chars: Vec<char> = if match_case {
+        pattern.chars().collect()
+    } else {
+        pattern.to_lowercase().chars().collect()
+    };
+    let compare_chars: Vec<char> = if match_case {
+        text_chars.clone()
+    } else {
+        text.to_lowercase().chars().collect()
+    };
+    let pattern_len = pattern_chars.len();
+    if pattern_len == 0 || compare_chars.len() < pattern_len {
         return text.to_string();
     }
 
-    let text_chars: Vec<char> = text.chars().collect();
-    let lower_chars: Vec<char> = text_lower.chars().collect();
-    let pattern_chars: Vec<char> = pattern_lower.chars().collect();
+    let replacement_contains_pattern = if match_case {
+        replacement.contains(pattern)
+    } else {
+        replacement
+            .to_lowercase()
+            .contains(&pattern.to_lowercase())
+    };
+
+    let protected = if replacement_contains_pattern {
+        let replacement_chars: Vec<char> = if match_case {
+            replacement.chars().collect()
+        } else {
+            replacement.to_lowercase().chars().collect()
+        };
+        find_ranges(&compare_chars, &replacement_chars)
+    } else {
+        Vec::new()
+    };
 
     let mut result = String::new();
     let mut i = 0;
-
     while i < text_chars.len() {
-        if i + pattern_len <= text_chars.len()
-            && lower_chars[i..i + pattern_len] == pattern_chars[..]
-        {
+        let matches = i + pattern_len <= compare_chars.len()
+            && compare_chars[i..i + pattern_len] == pattern_chars[..];
+        let inside_protected = matches
+            && protected
+                .iter()
+                .any(|&(start, end)| i >= start && i + pattern_len <= end);
+
+        if matches && !inside_protected {
             result.push_str(replacement);
             i += pattern_len;
         } else {
@@ -207,22 +227,79 @@ fn replace_case_insensitive(text: &str, pattern: &str, replacement: &str) -> Str
     result
 }
 
-/// 統計大小寫敏感的出現次數
-fn count_occurrences(text: &str, pattern: &str) -> usize {
-    if pattern.is_empty() {
-        return 0;
+/// 在字符序列中查找 needle 的所有非重疊區間 [start, end)
+fn find_ranges(haystack: &[char], needle: &[char]) -> Vec<(usize, usize)> {
+    let mut ranges = Vec::new();
+    if needle.is_empty() || haystack.len() < needle.len() {
+        return ranges;
     }
-    text.matches(pattern).count()
+    let mut i = 0;
+    while i + needle.len() <= haystack.len() {
+        if haystack[i..i + needle.len()] == needle[..] {
+            ranges.push((i, i + needle.len()));
+            i += needle.len();
+        } else {
+            i += 1;
+        }
+    }
+    ranges
 }
 
-/// 統計大小寫不敏感的出現次數
-fn count_occurrences_case_insensitive(text: &str, pattern: &str) -> usize {
+/// 統計「不在已有 replacement 片段內」的 pattern 出現次數（沙盒用）
+fn count_occurrences_outside_replacement(
+    text: &str,
+    pattern: &str,
+    replacement: &str,
+    match_case: bool,
+) -> usize {
     if pattern.is_empty() {
         return 0;
     }
-    let text_lower = text.to_lowercase();
-    let pattern_lower = pattern.to_lowercase();
-    text_lower.matches(&pattern_lower).count()
+
+    let compare: Vec<char> = if match_case {
+        text.chars().collect()
+    } else {
+        text.to_lowercase().chars().collect()
+    };
+    let pattern_chars: Vec<char> = if match_case {
+        pattern.chars().collect()
+    } else {
+        pattern.to_lowercase().chars().collect()
+    };
+    let replacement_chars: Vec<char> = if match_case {
+        replacement.chars().collect()
+    } else {
+        replacement.to_lowercase().chars().collect()
+    };
+
+    let protected = if if match_case {
+        replacement.contains(pattern)
+    } else {
+        replacement
+            .to_lowercase()
+            .contains(&pattern.to_lowercase())
+    } {
+        find_ranges(&compare, &replacement_chars)
+    } else {
+        Vec::new()
+    };
+
+    let mut count = 0;
+    let mut i = 0;
+    while i + pattern_chars.len() <= compare.len() {
+        if compare[i..i + pattern_chars.len()] == pattern_chars[..] {
+            let inside = protected
+                .iter()
+                .any(|&(start, end)| i >= start && i + pattern_chars.len() <= end);
+            if !inside {
+                count += 1;
+            }
+            i += pattern_chars.len();
+        } else {
+            i += 1;
+        }
+    }
+    count
 }
 
 #[cfg(test)]
@@ -356,6 +433,31 @@ mod tests {
         assert_eq!(test_res.matched_rules[0].match_count, 2);
         assert_eq!(test_res.matched_rules[1].rule_id, "r2");
         assert_eq!(test_res.matched_rules[1].match_count, 1);
+    }
+
+    #[test]
+    fn test_no_cascade_when_replacement_contains_pattern() {
+        let rules = vec![TextReplacementRule {
+            id: "p4".into(),
+            enabled: true,
+            pattern: "p4".into(),
+            replacement: "sila-p4c5-62".into(),
+            is_regex: false,
+            match_case: false,
+            description: None,
+        }];
+
+        let engine = TextReplacementEngine::new(&rules);
+        let once = engine.apply("p4面板");
+        assert_eq!(once, "sila-p4c5-62面板");
+        // ASR 后再经 LLM 后处理第二次套用，不应膨胀
+        let twice = engine.apply(&once);
+        assert_eq!(twice, "sila-p4c5-62面板");
+        // 新出现的 p4 仍应替换
+        assert_eq!(
+            engine.apply("sila-p4c5-62和p4"),
+            "sila-p4c5-62和sila-p4c5-62"
+        );
     }
 }
 

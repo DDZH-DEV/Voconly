@@ -1021,9 +1021,10 @@ function App() {
       log.debug(`audioData from callback: ${JSON.stringify(audioData)}`);
 
       // Get audio duration for progress estimation
-      // 使用后端传递的待转录时长（只预估未完成的部分，而非总时长）
-      const audioDuration = pendingTranscribeDurationRef.current || audioData?.duration || 0;
-      log.debug(`audioDuration: ${audioDuration} (pendingTranscribe: ${pendingTranscribeDurationRef.current}s)`);
+      // 分段实时识别已完成时 pending=0；切勿用 `0 || totalDuration`，否则会把整段录音时长当成还要识别，进度条空转。
+      const pendingSecs = pendingTranscribeDurationRef.current;
+      const audioDuration = pendingSecs > 0 ? pendingSecs : 0;
+      log.debug(`audioDuration: ${audioDuration} (pendingTranscribe: ${pendingSecs}s, recordingDuration: ${audioData?.duration}s)`);
       pendingTranscribeDurationRef.current = 0; // 重置，避免影响下次录音
       const device: 'CPU' | 'GPU' = 'GPU'; // 简化处理，默认使用 GPU
 
