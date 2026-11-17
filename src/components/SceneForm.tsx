@@ -364,8 +364,12 @@ export default function SceneForm({
       }
     };
 
-    // 鼠标：按下只记录，松开才确认；始终为单键，不带任何修饰键
-    let pendingMouseKey: string | null = null;
+    // 鼠标：按下即确认（侧键 mouseup 在 WebView 中经常丢失）；始终单键无修饰
+    const commitMouseShortcut = (mouseKey: string) => {
+      pressedModifiersRef.current = [];
+      setPressedModifiers([]);
+      finishWithShortcut(mouseKey);
+    };
 
     const handleMouseDown = (e: MouseEvent) => {
       const mouseKey = mouseButtonToShortcut(e.button);
@@ -374,32 +378,25 @@ export default function SceneForm({
       }
       e.preventDefault();
       e.stopPropagation();
-      pendingMouseKey = mouseKey;
-      // 清掉已按的键盘修饰键，保证录入纯鼠标键
-      pressedModifiersRef.current = [];
-      setPressedModifiers([]);
+      commitMouseShortcut(mouseKey);
     };
 
-    const handleMouseUp = (e: MouseEvent) => {
+    const handleMouseCommitFallback = (e: MouseEvent) => {
       const mouseKey = mouseButtonToShortcut(e.button);
-      if (!mouseKey) {
-        return;
-      }
+      if (!mouseKey) return;
       e.preventDefault();
       e.stopPropagation();
-      if (pendingMouseKey === mouseKey || pendingMouseKey === null) {
-        pendingMouseKey = null;
-        finishWithShortcut(mouseKey);
-      }
+      commitMouseShortcut(mouseKey);
     };
 
     window.addEventListener('keydown', handleKeyDown, true);
     window.addEventListener('keyup', handleKeyUp, true);
     window.addEventListener('mousedown', handleMouseDown, true);
-    window.addEventListener('mouseup', handleMouseUp, true);
+    window.addEventListener('mouseup', handleMouseCommitFallback, true);
+    window.addEventListener('auxclick', handleMouseCommitFallback, true);
     window.addEventListener('blur', handleBlur);
 
-    // Mouse6/7 等浏览器往往收不到，录入时从 keyhook 兜底（松开时确认）
+    // Mouse6/7 等浏览器往往收不到，录入时从 keyhook 兜底
     let unlistenKeyhook: (() => void) | undefined;
     (async () => {
       try {
@@ -409,14 +406,8 @@ export default function SceneForm({
           if (!isMouseShortcutKey(keycode)) {
             return;
           }
-          if (eventType === 'down') {
-            pendingMouseKey = keycode;
-            pressedModifiersRef.current = [];
-            setPressedModifiers([]);
-            return;
-          }
-          if (eventType === 'up') {
-            finishWithShortcut(keycode);
+          if (eventType === 'down' || eventType === 'up') {
+            commitMouseShortcut(keycode);
           }
         });
       } catch (err) {
@@ -428,7 +419,8 @@ export default function SceneForm({
       window.removeEventListener('keydown', handleKeyDown, true);
       window.removeEventListener('keyup', handleKeyUp, true);
       window.removeEventListener('mousedown', handleMouseDown, true);
-      window.removeEventListener('mouseup', handleMouseUp, true);
+      window.removeEventListener('mouseup', handleMouseCommitFallback, true);
+      window.removeEventListener('auxclick', handleMouseCommitFallback, true);
       window.removeEventListener('blur', handleBlur);
       unlistenKeyhook?.();
     };

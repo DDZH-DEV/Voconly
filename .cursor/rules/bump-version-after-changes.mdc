@@ -1,0 +1,24 @@
+---
+description: 每次改完功能后自动递增版本号，保证安装包文件名带正确版本
+alwaysApply: true
+---
+
+# 修改完成后递增版本号
+
+每次完成实质性代码修改（功能/修复/构建相关），在收尾时必须递增版本号，避免安装包仍是 `Voconly_0.0.0_x64-setup.exe`。
+
+## 要改的文件
+
+1. `src-tauri/Cargo.toml` 的 `[package].version`（**决定安装包文件名**，如 `Voconly_0.5.30_x64-setup.exe`）
+2. `package.json` 的 `version`（与上面保持一致）
+3. `CHANGELOG.md` 顶部追加对应版本说明（中英简要条目）
+
+## 递增规则
+
+- 默认 **patch +1**（如 `0.5.29` → `0.5.30`）
+- 较大功能可升 minor；破坏性变更升 major
+- 不要回退到 `0.0.0`
+
+## 提交
+
+若用户要求提交，版本号变更与本次功能改动放在同一提交，或单独 `chore: bump version to x.y.z`。

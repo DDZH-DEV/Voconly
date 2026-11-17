@@ -1,4 +1,28 @@
 # Changelog
+## [0.5.30] - 2026-11-17
+
+### 新功能
+1. **场景触发支持鼠标按键**，可绑定中键与侧键（Mouse4–Mouse7），无需修饰键。
+2. **自定义文本替换**，支持同音字/正则规则，在转录结果上自动替换。
+
+### 体验优化
+3. 修复删除场景后快捷键仍误报冲突的问题。
+4. 鼠标快捷键录入改为按下即确认，避免侧键松开事件丢失需二次按下。
+5. 本地打包默认跳过 updater 签名，安装包版本号随 Cargo.toml 输出（如 `Voconly_0.5.30_x64-setup.exe`）。
+
+---
+
+### New Features
+1. **Mouse button scene triggers**, supporting middle and side buttons (Mouse4–Mouse7) without modifiers.
+2. **Custom text replacement**, supporting phonetic/regex rules applied to transcription results.
+
+### Improvements
+3. Fixed false shortcut conflict warnings after deleting a scene.
+4. Mouse shortcut capture now confirms on press to avoid lost mouseup events for side buttons.
+5. Local builds skip updater signing by default; installer name follows Cargo.toml version (e.g. `Voconly_0.5.30_x64-setup.exe`).
+
+---
+
 ## [0.5.29] - 2026-11-10
 
 ### 新功能

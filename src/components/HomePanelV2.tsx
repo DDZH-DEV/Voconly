@@ -793,8 +793,19 @@ export default function HomePanelV2({
       resetCapture();
       setPausedRef.current?.(false);
     };
-    // 鼠标录入：按下只记录，松开才写入；始终纯鼠标键，不附带 Ctrl/Alt 等修饰
-    let pendingMouseKey: string | null = null;
+    // 鼠标录入：按下即写入（侧键的 mouseup 在 WebView 中经常丢失）
+    // 始终纯鼠标键，不附带 Ctrl/Alt 等修饰
+    let mouseCommitDone = false;
+
+    const commitMouseShortcut = (sceneId: string, mouseKey: string) => {
+      if (finishing || mouseCommitDone) return;
+      mouseCommitDone = true;
+      heldKeys.clear();
+      candidate = '';
+      pressedModifiersRef.current = [];
+      setPressedModifiers([mouseKey]);
+      void finishCapture(sceneId, mouseKey);
+    };
 
     const handleMouseDown = (e: MouseEvent) => {
       const sceneId = listeningSceneIdRef.current;
@@ -804,13 +815,7 @@ export default function HomePanelV2({
       if (mouseKey) {
         e.preventDefault();
         e.stopPropagation();
-        if (finishing) return;
-        pendingMouseKey = mouseKey;
-        // 清掉键盘组合状态，避免带上修饰键
-        heldKeys.clear();
-        candidate = '';
-        pressedModifiersRef.current = [];
-        setPressedModifiers([mouseKey]);
+        commitMouseShortcut(sceneId, mouseKey);
         return;
       }
 
@@ -820,27 +825,23 @@ export default function HomePanelV2({
       }
     };
 
-    const handleMouseUp = (e: MouseEvent) => {
+    // 兜底：部分环境只派发 mouseup / auxclick
+    const handleMouseCommitFallback = (e: MouseEvent) => {
       const sceneId = listeningSceneIdRef.current;
-      if (!sceneId || finishing) return;
-
+      if (!sceneId || finishing || mouseCommitDone) return;
       const mouseKey = mouseButtonToShortcut(e.button);
       if (!mouseKey) return;
-
       e.preventDefault();
       e.stopPropagation();
-      if (pendingMouseKey === mouseKey || pendingMouseKey === null) {
-        pendingMouseKey = null;
-        // 只提交鼠标键本身，不加任何修饰
-        void finishCapture(sceneId, mouseKey);
-      }
+      commitMouseShortcut(sceneId, mouseKey);
     };
 
     window.addEventListener('keydown', handleKeyDown, true);
     window.addEventListener('keyup', handleKeyUp, true);
     window.addEventListener('blur', cancelCapture);
     window.addEventListener('mousedown', handleMouseDown, true);
-    window.addEventListener('mouseup', handleMouseUp, true);
+    window.addEventListener('mouseup', handleMouseCommitFallback, true);
+    window.addEventListener('auxclick', handleMouseCommitFallback, true);
 
     let unlistenKeyhook: (() => void) | undefined;
     (async () => {
@@ -848,20 +849,12 @@ export default function HomePanelV2({
         const { events } = await import('@tauri-keyhook');
         unlistenKeyhook = await events.keyEventPayload.listen((event) => {
           const sceneId = listeningSceneIdRef.current;
-          if (!sceneId || finishing) return;
+          if (!sceneId || finishing || mouseCommitDone) return;
           const { keycode, eventType } = event.payload;
           if (!isMouseShortcutKey(keycode)) return;
-          if (eventType === 'down') {
-            pendingMouseKey = keycode;
-            heldKeys.clear();
-            candidate = '';
-            pressedModifiersRef.current = [];
-            setPressedModifiers([keycode]);
-            return;
-          }
-          if (eventType === 'up') {
-            pendingMouseKey = null;
-            void finishCapture(sceneId, keycode);
+          // 按下即确认；up 仅作兜底
+          if (eventType === 'down' || eventType === 'up') {
+            commitMouseShortcut(sceneId, keycode);
           }
         });
       } catch (err) {
@@ -874,7 +867,8 @@ export default function HomePanelV2({
       window.removeEventListener('keyup', handleKeyUp, true);
       window.removeEventListener('blur', cancelCapture);
       window.removeEventListener('mousedown', handleMouseDown, true);
-      window.removeEventListener('mouseup', handleMouseUp, true);
+      window.removeEventListener('mouseup', handleMouseCommitFallback, true);
+      window.removeEventListener('auxclick', handleMouseCommitFallback, true);
       unlistenKeyhook?.();
       if (listeningTimeoutRef.current) clearTimeout(listeningTimeoutRef.current);
       setPausedRef.current?.(false);
@@ -1207,12 +1201,9 @@ export default function HomePanelV2({
                                 '...'
                               )}
                             </span>
-                            {pressedModifiers.length > 0 && (
-                              <span className="text-xs opacity-70 mt-0.5">
-                                {pressedModifiers.length === 1 && isMouseShortcutKey(pressedModifiers[0])
-                                  ? '松开确认'
-                                  : '松开全部按键确认'}
-                              </span>
+                            {pressedModifiers.length > 0 &&
+                              !(pressedModifiers.length === 1 && isMouseShortcutKey(pressedModifiers[0])) && (
+                              <span className="text-xs opacity-70 mt-0.5">松开全部按键确认</span>
                             )}
                           </div>
                         ) : isThreeKey ? (
