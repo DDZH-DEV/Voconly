@@ -45,15 +45,44 @@ export interface AudioData {
 }
 
 /**
- * Check if microphone permission is granted
+ * Probe native (cpal) microphone availability.
+ * Matches the VAD recording path; more reliable than WebView permissions.query.
+ */
+export async function checkNativeMicrophoneAccess(): Promise<boolean> {
+  try {
+    return await invoke<boolean>('check_microphone_access');
+  } catch (error) {
+    log.warn(`Native microphone check failed: ${error}`);
+    return false;
+  }
+}
+
+/**
+ * Check if microphone is usable for recording.
+ * Prefers native cpal probe (actual voice input path). WebView Permissions API
+ * alone can report `denied` while native capture still works (esp. Windows/WebView2).
  */
 export async function checkMicrophonePermission(): Promise<PermissionState> {
+  // 1) Native path used by VAD recording
+  if (await checkNativeMicrophoneAccess()) {
+    return 'granted';
+  }
+
+  // 2) WebView getUserMedia — may still succeed / trigger OS prompt on some platforms
+  try {
+    const probe = await navigator.mediaDevices.getUserMedia({ audio: true });
+    probe.getTracks().forEach((track) => track.stop());
+    return 'granted';
+  } catch {
+    // continue
+  }
+
+  // 3) Permissions API as last hint (may be wrong on WebView2)
   try {
     const result = await navigator.permissions.query({ name: 'microphone' as PermissionName });
     return result.state;
   } catch {
-    // Fallback for browsers that don't support permissions API
-    return 'prompt';
+    return 'denied';
   }
 }
 
@@ -495,6 +524,7 @@ export function getAudioLevel(): number | null {
 
 export default {
   checkMicrophonePermission,
+  checkNativeMicrophoneAccess,
   getMicrophones,
   requestMicrophonePermission,
   startRecording,

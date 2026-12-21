@@ -1527,6 +1527,66 @@ async fn set_streaming_mode(app: AppHandle, enabled: bool) -> Result<(), String>
     Ok(())
 }
 
+/// Probe whether the OS can see a usable default microphone (cpal).
+/// Used by the frontend instead of WebView `permissions.query`, which can
+/// report `denied` even when native VAD recording works (especially on Windows).
+/// Does not open a stream, so it will not flash the mic-in-use indicator.
+#[tauri::command]
+fn check_microphone_access() -> bool {
+    use cpal::traits::{DeviceTrait, HostTrait};
+
+    let host = cpal::default_host();
+    let Some(device) = host.default_input_device() else {
+        warn!("[Mic] No default input device found");
+        return false;
+    };
+
+    match device.default_input_config() {
+        Ok(config) => {
+            info!(
+                "[Mic] Native microphone access OK (device={:?}, config={:?})",
+                device.name().ok(),
+                config
+            );
+            true
+        }
+        Err(e) => {
+            warn!("[Mic] Cannot read default input config: {}", e);
+            false
+        }
+    }
+}
+
+/// Open the OS microphone privacy settings page (platform-specific).
+/// Prefer this over frontend `openUrl`: opener's default ACL only allows http(s)/mailto/tel,
+/// so `ms-settings:` / `x-apple.systempreferences:` would be rejected.
+#[tauri::command]
+fn open_microphone_settings() -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        // `cmd /C start` needs an empty title argument when the URL contains special chars
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", "ms-settings:privacy-microphone"])
+            .spawn()
+            .map_err(|e| format!("Failed to open Windows microphone settings: {e}"))?;
+        Ok(())
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")
+            .spawn()
+            .map_err(|e| format!("Failed to open macOS microphone settings: {e}"))?;
+        Ok(())
+    }
+
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        Err("Opening microphone settings is not supported on this platform".into())
+    }
+}
+
 /// Pre-initialize audio capture to reduce latency on first recording
 /// This loads the VAD model so that subsequent recordings can start faster
 /// Note: We do NOT open the microphone stream here, to avoid showing the
@@ -2194,6 +2254,8 @@ fn main() {
             cancel_recording,
             set_streaming_mode,
             preinit_audio_capture,
+            check_microphone_access,
+            open_microphone_settings,
             // ESC cancel shortcut commands
             register_esc_cancel,
             unregister_esc_cancel,

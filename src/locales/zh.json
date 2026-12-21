@@ -827,7 +827,11 @@
     "skip": "暂不授权",
     "deniedHint": "您之前拒绝了麦克风权限，请在系统设置中重新授权",
     "error": "请求权限失败，请稍后重试",
-    "openSettings": "打开系统设置"
+    "openSettings": "打开系统设置",
+    "openSettingsFailed": "无法打开系统设置，请手动打开：{{path}}",
+    "settingsPathMac": "系统设置 > 隐私与安全性 > 麦克风",
+    "settingsPathWin": "设置 > 隐私和安全性 > 麦克风",
+    "settingsPathGeneric": "系统隐私设置中的麦克风选项"
   },
   "accessibility": {
     "modalTitle": "需要辅助功能权限",

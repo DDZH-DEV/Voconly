@@ -1,4 +1,18 @@
 # Changelog
+## [0.5.36] - 2026-12-21
+
+### 修复
+1. **麦克风权限误弹窗**：启动检测改为优先用原生 cpal 可用性，不再只信 WebView `permissions.query`（可在麦已能用时仍报 denied）。
+2. **打开系统设置失败**：按平台打开麦克风隐私页（Windows `ms-settings:privacy-microphone` / macOS System Settings），不再写死 macOS URL。
+
+---
+
+### Fixes
+1. **False microphone permission modal**: prefer native cpal availability over WebView `permissions.query`.
+2. **Open system settings**: open the correct mic privacy page per platform instead of a macOS-only URL.
+
+---
+
 ## [0.5.35] - 2026-11-17
 
 ### 修复

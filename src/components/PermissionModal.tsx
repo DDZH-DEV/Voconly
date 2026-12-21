@@ -1,10 +1,24 @@
 import { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
-import { openUrl } from '@tauri-apps/plugin-opener';
-import { requestMicrophonePermission, checkMicrophonePermission } from '../services/audio';
+import { invoke } from '@tauri-apps/api/core';
+import {
+  requestMicrophonePermission,
+  checkMicrophonePermission,
+  checkNativeMicrophoneAccess,
+} from '../services/audio';
 import { createLogger } from '../services/log';
 
 const log = createLogger('PermissionModal');
+
+type HostPlatform = 'macos' | 'windows' | 'linux' | 'unknown';
+
+function detectHostPlatform(): HostPlatform {
+  const ua = navigator.userAgent;
+  if (/Mac|iPhone|iPad|iPod/.test(ua)) return 'macos';
+  if (/Win/.test(ua)) return 'windows';
+  if (/Linux/.test(ua)) return 'linux';
+  return 'unknown';
+}
 
 interface PermissionModalProps {
   isOpen: boolean;
@@ -19,6 +33,7 @@ export default function PermissionModal({ isOpen, onClose, onGranted, initialDen
   const [requesting, setRequesting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isDenied, setIsDenied] = useState(initialDenied);
+  const platform = detectHostPlatform();
 
   // 当 modal 打开且 initialDenied 为 false 时，检查权限状态
   useEffect(() => {
@@ -32,21 +47,30 @@ export default function PermissionModal({ isOpen, onClose, onGranted, initialDen
 
   if (!isOpen) return null;
 
+  const settingsHintPath =
+    platform === 'windows'
+      ? t('permission.settingsPathWin')
+      : platform === 'macos'
+        ? t('permission.settingsPathMac')
+        : t('permission.settingsPathGeneric');
+
   const handleRequestPermission = async () => {
     setRequesting(true);
     setError(null);
 
     try {
-      const granted = await requestMicrophonePermission();
-      if (granted) {
-        log.info('Microphone permission granted');
+      const webGranted = await requestMicrophonePermission();
+      const nativeOk = await checkNativeMicrophoneAccess();
+      if (webGranted || nativeOk) {
+        log.info(`Microphone permission granted (web=${webGranted}, native=${nativeOk})`);
         onGranted();
         onClose();
-      } else {
-        // Permission still denied
-        setIsDenied(true);
-        setError(t('permission.deniedHint'));
+        return;
       }
+
+      // Permission still denied
+      setIsDenied(true);
+      setError(t('permission.deniedHint'));
     } catch (err) {
       log.error(`Permission request failed: ${err}`);
       setError(t('permission.error'));
@@ -57,17 +81,13 @@ export default function PermissionModal({ isOpen, onClose, onGranted, initialDen
 
   const handleOpenSystemSettings = async () => {
     try {
-      // macOS: Open System Preferences > Security & Privacy > Privacy > Microphone
-      // Note: This URL scheme may not work in all macOS versions
-      log.info('Attempting to open system settings for microphone permission');
-      await openUrl('x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone');
+      log.info(`Attempting to open system settings for microphone (${platform})`);
+      await invoke('open_microphone_settings');
       log.info('Successfully opened system settings');
-      // Close the modal after opening settings
       onClose();
     } catch (err) {
       log.error(`Failed to open system settings: ${err}`);
-      // Show a more helpful error message
-      setError('无法打开系统设置，请手动打开：系统设置 > 隐私与安全性 > 麦克风');
+      setError(t('permission.openSettingsFailed', { path: settingsHintPath }));
     }
   };
 

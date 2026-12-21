@@ -811,7 +811,11 @@
     "skip": "Skip",
     "deniedHint": "You previously denied microphone permission. Please enable it in system settings.",
     "error": "Permission request failed. Please try again.",
-    "openSettings": "Open System Settings"
+    "openSettings": "Open System Settings",
+    "openSettingsFailed": "Unable to open system settings. Please open manually: {{path}}",
+    "settingsPathMac": "System Settings > Privacy & Security > Microphone",
+    "settingsPathWin": "Settings > Privacy & security > Microphone",
+    "settingsPathGeneric": "your system's microphone privacy settings"
   },
   "accessibility": {
     "permissionGranted": "Permission Granted",

@@ -203,23 +203,28 @@ function App() {
     if (permissionChecked) return; // Already checked
 
     try {
+      // Prefer native + real probes (see checkMicrophonePermission); do not trust
+      // WebView permissions.query alone — it can say denied while cpal recording works.
       const state = await checkMicrophonePermission();
       log.info(`Microphone permission state: ${state}`);
 
-      if (state === 'prompt') {
-        // First time - request permission directly (system will show its own dialog)
-        const granted = await requestMicrophonePermission();
-        if (!granted) {
-          // User denied - show our guidance modal with "打开系统设置" button
-          setPermissionDenied(true);
-          setShowPermissionModal(true);
-        }
-      } else if (state === 'denied') {
-        // Previously denied - show guidance modal with "打开系统设置" button
-        setPermissionDenied(true);
-        setShowPermissionModal(true);
+      if (state === 'granted') {
+        setPermissionChecked(true);
+        return;
       }
-      // 'granted' - nothing to do
+
+      if (state === 'prompt') {
+        // First time / undecided — request once (may show OS / WebView prompt)
+        const granted = await requestMicrophonePermission();
+        if (granted) {
+          setPermissionChecked(true);
+          return;
+        }
+      }
+
+      // Denied or request failed — guide user to system settings
+      setPermissionDenied(true);
+      setShowPermissionModal(true);
       setPermissionChecked(true);
     } catch (error) {
       log.error(`Permission check failed: ${error}`);
