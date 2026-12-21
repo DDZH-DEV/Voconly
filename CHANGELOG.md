@@ -1,4 +1,16 @@
 # Changelog
+## [0.5.42] - 2026-12-21
+
+### 修复
+1. **CI Tauri 打包**：无 `TAURI_SIGNING_PRIVATE_KEY` 时改为不生成 updater `.sig`，避免 fork 缺上游私钥导致 `pnpm tauri build` 失败（仍产出安装包）。
+
+---
+
+### Fixes
+1. **CI Tauri packaging**: if signing secret is missing, build without updater `.sig` so the installer still succeeds on forks.
+
+---
+
 ## [0.5.41] - 2026-12-21
 
 ### 体验优化

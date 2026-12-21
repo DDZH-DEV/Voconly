@@ -201,10 +201,19 @@ jobs:
             }
           }
 
+      # createUpdaterArtifacts=true needs TAURI_SIGNING_PRIVATE_KEY (minisign).
+      # Forks usually lack upstream's private key; fall back to unsigned installer.
       - name: Build Tauri package
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-        run: pnpm tauri build --config src-tauri/tauri.ci.json
+        shell: pwsh
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY)) {
+            Write-Warning "TAURI_SIGNING_PRIVATE_KEY is empty — building without updater .sig (installer only)"
+            pnpm tauri build --config '{"bundle":{"createUpdaterArtifacts":false}}'
+          } else {
+            pnpm tauri build --config src-tauri/tauri.ci.json
+          }
 
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4
@@ -213,6 +222,7 @@ jobs:
           path: |
             src-tauri/target/release/bundle/nsis/*.exe
             src-tauri/target/release/bundle/nsis/*.exe.sig
+          if-no-files-found: warn
           retention-days: 1
 
   # ========================================
@@ -287,7 +297,14 @@ jobs:
       - name: Build
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-        run: pnpm tauri build --config src-tauri/tauri.ci.json --target aarch64-apple-darwin
+        shell: bash
+        run: |
+          if [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
+            echo "::warning::TAURI_SIGNING_PRIVATE_KEY is empty — building without updater .sig (installer only)"
+            pnpm tauri build --config '{"bundle":{"createUpdaterArtifacts":false}}' --target aarch64-apple-darwin
+          else
+            pnpm tauri build --config src-tauri/tauri.ci.json --target aarch64-apple-darwin
+          fi
 
       - name: Upload macOS artifacts
         uses: actions/upload-artifact@v4
@@ -298,6 +315,7 @@ jobs:
             src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg.sig
             src-tauri/target/aarch64-apple-darwin/release/bundle/macos/Voconly.app.tar.gz
             src-tauri/target/aarch64-apple-darwin/release/bundle/macos/Voconly.app.tar.gz.sig
+          if-no-files-found: warn
           retention-days: 1
 
   # ========================================
