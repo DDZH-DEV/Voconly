@@ -30,7 +30,7 @@ import {
   logOverallPerformance,
   getAllStats,
 } from './services/performance';
-import { typeTextSafe } from './services/keyboard';
+import { typeTextSafe, type InputOutcome } from './services/keyboard';
 import { showFloatPanel, hideFloatPanel } from './services/floatPanel';
 import { addHistoryRecord, loadHistory, clearHistory, deleteHistoryRecord } from './services/history';
 import { checkModelExists } from './services/downloader';
@@ -997,6 +997,18 @@ function App() {
   const isWorkflowRunningRef = useRef(false);
 
   // Complete Talk Free workflow: recording -> transcription -> typing
+  const reportTextDelivery = useCallback((result: InputOutcome) => {
+    log.info(`[Text delivery] status=${result.status}, method=${result.method}, reason=${result.reason || ''}`);
+    if (result.status === 'not_submitted' || result.status === 'uncertain') {
+      if (result.reason?.includes('ACCESSIBILITY_DENIED')) return;
+      showToast({
+        type: 'warning',
+        title: t(result.status === 'uncertain' ? 'textInput.uncertain' : 'textInput.failed'),
+        description: t(result.clipboardAvailable ? 'textInput.clipboardRecovery' : 'textInput.historyRecovery'),
+      });
+    }
+  }, [showToast, t]);
+
   const runVoiceWorkflow = useCallback(async (scene: Scene, audioData?: { duration: number } | null) => {
     // Prevent duplicate workflow runs
     if (isWorkflowRunningRef.current) {
@@ -1299,11 +1311,6 @@ function App() {
       if (llmFailed || llmFailedTextTooLong) {
         // 输出原文（fallback）
         const result = await typeTextSafe(recognizedText);
-        if (result.success) {
-          log.info('[LLM Failed] Original text inserted successfully');
-        } else {
-          log.error(`[LLM Failed] Text insertion failed: ${result.error}`);
-        }
 
         // 历史记录保存
         const currentRecorder = recorderRef.current;
@@ -1319,6 +1326,7 @@ function App() {
           wordCount,
         });
         setHistory(prev => [newRecord, ...prev]);
+        reportTextDelivery(result);
         log.debug(`Saved to history: ${JSON.stringify(newRecord)}`);
 
         // 通知首页刷新统计数据
@@ -1346,30 +1354,16 @@ function App() {
       // 使用预览文字作为 recognizedText（用于历史记录）
       recognizedText = previewText;
 
+      let deliveryResult: InputOutcome;
       if (llmResult.processed && llmResult.text) {
         // 有 LLM：仅输出 LLM 结果（不输出预览原文）
-        log.info(`[Segment Transcribe] LLM processed, outputting only LLM result: "${llmResult.text}"`);
-        const result = await typeTextSafe(llmResult.text);
-        if (result.success) {
-          log.info('[Segment Transcribe] LLM text inserted successfully');
-        } else {
-          log.error(`[Segment Transcribe] LLM text insertion failed: ${result.error}`);
-          // LLM 失败时 fallback：输出预览原文
-          log.info('[Segment Transcribe] Fallback: outputting preview text instead');
-          const fallbackResult = await typeTextSafe(previewText);
-          if (!fallbackResult.success) {
-            log.error(`[Segment Transcribe] Fallback insertion also failed: ${fallbackResult.error}`);
-          }
-        }
+        log.info(`[Segment Transcribe] Delivering LLM result: ${llmResult.text.length} chars`);
+        deliveryResult = await typeTextSafe(llmResult.text);
+        // Delivery errors cannot prove nothing was inserted; never retry with raw text.
       } else {
         // 无 LLM：直接输出预览原文
-        log.info(`[Segment Transcribe] No LLM, outputting preview text: "${previewText}"`);
-        const result = await typeTextSafe(previewText);
-        if (result.success) {
-          log.info('[Segment Transcribe] Preview text inserted successfully');
-        } else {
-          log.error(`[Segment Transcribe] Preview text insertion failed: ${result.error}`);
-        }
+        log.info(`[Segment Transcribe] Delivering preview: ${previewText.length} chars`);
+        deliveryResult = await typeTextSafe(previewText);
       }
 
       // 历史记录保存（根据是否有 LLM 处理决定保存内容）
@@ -1391,6 +1385,7 @@ function App() {
       });
       stepStart = recordTime('历史记录保存', stepStart);
       setHistory(prev => [newRecord, ...prev]);
+      reportTextDelivery(deliveryResult);
       log.debug(`Saved to history: ${JSON.stringify(newRecord)}`);
 
       // 通知首页刷新统计数据
@@ -1438,7 +1433,7 @@ function App() {
       isWorkflowRunningRef.current = false;
       log.debug('Workflow completed');
     }
-  }, [showFloatPanelStatus, hideFloatPanelStatus, config]);
+  }, [showFloatPanelStatus, hideFloatPanelStatus, config, reportTextDelivery]);
 
   // Handle shortcut triggered - start/stop recording
   // 结束后会走 workflow → get_preview_text → typeTextSafe，把提示框结果粘贴进当前焦点输入框
@@ -1588,11 +1583,57 @@ function App() {
     isProcessingShortcutRef.current = false;
   }, [config?.scenes, config?.models, config?.globalModelConfig, downloadStates, showToast, t, showFloatPanelStatus, hideFloatPanelStatus]); // 分段转录始终开启，不依赖配置
 
+  // 【长按录音】键盘长按松开时停止录音（与鼠标 PTT 的 triggerShortcut 路径分开）
+  const handleStopRecording = useCallback(async () => {
+    log.info('[长按录音] 处理长按松开停止录音');
+    const currentRecorder = recorderRef.current;
+    if (!currentRecorder) {
+      log.error('[长按录音] recorderRef.current is null');
+      return;
+    }
+
+    // 启动尚未完成时松开：复用鼠标 PTT 的排队停止
+    if (isProcessingShortcutRef.current && shortcutPhaseRef.current === 'starting') {
+      log.info('[长按录音] Start in progress, queue stop-after-start');
+      pendingStopAfterStartRef.current = true;
+      return;
+    }
+
+    if (!currentRecorder.isRecording && shortcutPhaseRef.current !== 'recording') {
+      log.debug('[长按录音] Not recording, ignore stop');
+      return;
+    }
+
+    const scene = currentSceneRef.current;
+    const sceneName = scene ? getSceneDisplayName(scene, t, config?.llmPromptPresets?.customPresets) : '';
+    const fullModelId = config?.globalModelConfig?.asrModel
+      ? getFullModelId(config.globalModelConfig.asrModel)
+      : '';
+
+    shortcutPhaseRef.current = 'stopping';
+    showFloatPanelStatus('transcribing', sceneName, undefined, {
+      modelId: fullModelId,
+      device: 'GPU',
+      audioDuration: 0,
+      isTranscribing: true,
+      skipLlm: false,
+    });
+
+    try {
+      await currentRecorder.stop();
+      log.info('[长按录音] stop() completed successfully');
+    } catch (error) {
+      log.error(`[长按录音] stop() failed with error: ${error}`);
+    }
+    shortcutPhaseRef.current = 'idle';
+  }, [config, showFloatPanelStatus, t]);
+
   // Register shortcuts for all scenes
   const { registerShortcutWithResult, setPaused, checkConflict: checkShortcutConflict } = useSceneShortcuts(
     config?.scenes || [],
     handleShortcutTriggered,
-    recorder.isRecording
+    recorder.isRecording,
+    handleStopRecording
   );
 
   const handleDownload = async (model: Model) => {

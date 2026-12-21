@@ -9,10 +9,15 @@ const log = createLogger('Shortcut');
 // 双击检测时间窗口 (ms)
 const DOUBLE_TAP_WINDOW_MS = 300;
 
+// 长按检测阈值 (ms)
+const LONG_PRESS_THRESHOLD_MS = 300;
+
 interface UseShortcutOptions {
   onShortcutTriggered?: (sceneId: string, skipLlm: boolean) => void;
   /** 当前是否正在录音（用于双击检测逻辑） */
   isRecording?: boolean;
+  /** 长按松开时停止录音的回调 */
+  onStopRecording?: () => void;
 }
 
 // Registration result for fallback handling
@@ -203,7 +208,7 @@ function convertDomEventToKeyName(e: KeyboardEvent, isMac: boolean): string | nu
  */
 export function useShortcut(options: UseShortcutOptions = {}): UseShortcutReturn {
   const blockRuleQueueRef = useRef<Promise<void>>(Promise.resolve());
-  const { onShortcutTriggered, isRecording: externalIsRecording } = options;
+  const { onShortcutTriggered, isRecording: externalIsRecording, onStopRecording } = options;
   const [registeredShortcuts, setRegisteredShortcuts] = useState<string[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -256,6 +261,15 @@ export function useShortcut(options: UseShortcutOptions = {}): UseShortcutReturn
   // 回调 ref
   const onShortcutTriggeredRef = useRef(onShortcutTriggered);
   onShortcutTriggeredRef.current = onShortcutTriggered;
+
+  // 停止录音回调 ref（键盘长按松开）
+  const onStopRecordingRef = useRef(onStopRecording);
+  onStopRecordingRef.current = onStopRecording;
+
+  // 【长按录音】长按检测相关状态（键盘 Push-to-Talk）
+  const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isLongPressRef = useRef<boolean>(false);
+  const pressedShortcutSceneRef = useRef<string | null>(null);
 
   // 检查快捷键冲突（excludeSceneId：编辑同一场景时排除自身）
   const checkConflict = useCallback((shortcut: string, excludeSceneId?: string): string | null => {
@@ -360,11 +374,35 @@ export function useShortcut(options: UseShortcutOptions = {}): UseShortcutReturn
     console.log(`[Shortcut] handleShortcutMatch at ${now}: isRecording=${isCurrentlyRecording}`);
 
     if (!isCurrentlyRecording) {
-      // 不在录音：立即触发开始录音（skipLlm=false）
-      log.info(`[Shortcut] 空闲时按下快捷键，立即开始录音: sceneId=${sceneId}`);
-      recentlyTriggeredRef.current.set(sceneId, now);
+      // 【长按录音】不在录音时按下快捷键：
+      // 改进：立即开始录音，松开时再判断是长按还是短按
+      // - 长按（按住 > 300ms）：松开时停止录音
+      // - 短按（快速松开 < 300ms）：录音继续，需再次按快捷键结束
+
+      // 记录按下的场景ID
+      pressedShortcutSceneRef.current = sceneId;
+
+      // 立即开始录音
+      log.info(`[长按录音] 按下快捷键，立即开始录音: sceneId=${sceneId}`);
+      recentlyTriggeredRef.current.set(sceneId, Date.now());
       triggerShortcut(sceneId, false);
+
+      // 启动长按定时器，用于标记是否进入长按模式
+      longPressTimerRef.current = setTimeout(() => {
+        // 定时器触发：标记为长按模式
+        log.info(`[长按录音] 长按定时器触发，进入长按模式: sceneId=${sceneId}`);
+        isLongPressRef.current = true;
+      }, LONG_PRESS_THRESHOLD_MS);
+
+      log.debug(`[长按录音] 启动长按定时器: sceneId=${sceneId}, threshold=${LONG_PRESS_THRESHOLD_MS}ms`);
       return;
+    }
+
+    // 【长按录音】正在录音时按下快捷键：取消长按定时器
+    if (longPressTimerRef.current) {
+      clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+      log.debug(`[长按录音] 正在录音时按下，取消长按定时器`);
     }
 
     // 正在录音：检查是否是双击
@@ -523,6 +561,29 @@ export function useShortcut(options: UseShortcutOptions = {}): UseShortcutReturn
     return null;
   }, []);
 
+  // 【长按录音】键盘松开：长按则停止，短按则继续录音
+  const handleKeyboardLongPressRelease = useCallback(() => {
+    const pressedSceneId = pressedShortcutSceneRef.current;
+    if (!pressedSceneId) return;
+
+    if (longPressTimerRef.current) {
+      clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+
+    if (isLongPressRef.current) {
+      log.info(`[长按录音] 长按松开，停止录音: sceneId=${pressedSceneId}`);
+      isLongPressRef.current = false;
+      pressedShortcutSceneRef.current = null;
+      if (onStopRecordingRef.current) {
+        onStopRecordingRef.current();
+      }
+    } else {
+      log.info(`[长按录音] 短按松开，录音继续: sceneId=${pressedSceneId}`);
+      pressedShortcutSceneRef.current = null;
+    }
+  }, []);
+
   // 处理键盘/鼠标事件
   const handleKeyEvent = useCallback((payload: KeyEventPayload) => {
     // 添加详细日志追踪事件接收
@@ -606,8 +667,10 @@ export function useShortcut(options: UseShortcutOptions = {}): UseShortcutReturn
     } else if (eventType === 'up') {
       // 按键释放
       pressedKeysRef.current.delete(keyName);
+      // 【长按录音】键盘松开时判断长按/短按（鼠标键已在上方单独处理）
+      handleKeyboardLongPressRelease();
     }
-  }, [checkShortcutMatch, cancelPendingSingleKey, findPureMouseBinding, triggerShortcut]);
+  }, [checkShortcutMatch, cancelPendingSingleKey, findPureMouseBinding, triggerShortcut, handleKeyboardLongPressRelease]);
 
   // 初始化 keyhook 监听
   const initializeKeyhook = useCallback(async () => {
@@ -824,6 +887,13 @@ export function useShortcut(options: UseShortcutOptions = {}): UseShortcutReturn
         if (entry.timerId !== null) clearTimeout(entry.timerId);
       });
       pendingTriggerRef.current.clear();
+      // 【长按录音】清理长按相关状态
+      if (longPressTimerRef.current) {
+        clearTimeout(longPressTimerRef.current);
+        longPressTimerRef.current = null;
+      }
+      isLongPressRef.current = false;
+      pressedShortcutSceneRef.current = null;
       void updateBlockRule();
       log.debug('快捷键监听已暂停');
     } else {
@@ -932,6 +1002,8 @@ export function useShortcut(options: UseShortcutOptions = {}): UseShortcutReturn
 
       // 更新按键状态
       pressedKeysRef.current.delete(keyName);
+      // Windows WebView2 焦点下 keyhook 可能收不到 up，DOM 侧补长按松开判定
+      handleKeyboardLongPressRelease();
     };
 
     // 添加事件监听
@@ -967,6 +1039,13 @@ export function useShortcut(options: UseShortcutOptions = {}): UseShortcutReturn
       }
       pendingTriggerRef.current.clear();
       recentlyTriggeredRef.current.clear();
+      // 【长按录音】清理长按相关状态
+      if (longPressTimerRef.current) {
+        clearTimeout(longPressTimerRef.current);
+        longPressTimerRef.current = null;
+      }
+      isLongPressRef.current = false;
+      pressedShortcutSceneRef.current = null;
       // 清理焦点监听
       window.removeEventListener('blur', handleBlur);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
@@ -976,7 +1055,7 @@ export function useShortcut(options: UseShortcutOptions = {}): UseShortcutReturn
         window.removeEventListener('keyup', handleKeyUp);
       }
     };
-  }, [initializeKeyhook, clearKeyPressedState, checkShortcutMatch]);
+  }, [initializeKeyhook, clearKeyPressedState, checkShortcutMatch, checkShortcutMatchAndBlock, handleKeyboardLongPressRelease]);
 
   return {
     registerShortcut,
@@ -998,11 +1077,13 @@ export function useShortcut(options: UseShortcutOptions = {}): UseShortcutReturn
  * @param scenes Array of scenes to register shortcuts for
  * @param onShortcutTriggered Callback when any shortcut is triggered (sceneId, skipLlm)
  * @param isRecording Current recording state (used for double-tap detection)
+ * @param onStopRecording Callback when long-press ends and recording should stop
  */
 export function useSceneShortcuts(
   scenes: Scene[],
   onShortcutTriggered?: (sceneId: string, skipLlm: boolean) => void,
-  isRecording?: boolean
+  isRecording?: boolean,
+  onStopRecording?: () => void
 ) {
   const {
     registerShortcut,
@@ -1013,7 +1094,7 @@ export function useSceneShortcuts(
     error,
     setPaused,
     clearKeyPressedState,
-  } = useShortcut({ onShortcutTriggered, isRecording });
+  } = useShortcut({ onShortcutTriggered, isRecording, onStopRecording });
 
   // Register shortcuts for all enabled scenes
   const registerAllScenes = useCallback(async () => {
