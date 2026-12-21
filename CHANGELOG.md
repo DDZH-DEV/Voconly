@@ -1,4 +1,16 @@
 # Changelog
+## [0.5.40] - 2026-12-21
+
+### 修复
+1. **CI Windows**：安装 Vulkan Runtime，并校验 `glslc` / `VULKAN_SDK` PATH，避免 SDK 装上后仍因工具链不完整导致 `cargo build` 失败。
+
+---
+
+### Fixes
+1. **CI Windows**: install Vulkan Runtime and verify `glslc` / `VULKAN_SDK` PATH before `cargo build`.
+
+---
+
 ## [0.5.39] - 2026-12-21
 
 ### 合并上游

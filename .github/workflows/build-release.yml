@@ -60,7 +60,35 @@ jobs:
         uses: jakoch/install-vulkan-sdk-action@v1.0.0
         with:
           vulkan_version: 1.4.309.0
-          install_runtime: false
+          install_runtime: true
+
+      - name: Verify Vulkan toolchain
+        shell: pwsh
+        run: |
+          Write-Host "VULKAN_SDK=$env:VULKAN_SDK"
+          Write-Host "VULKAN_VERSION=$env:VULKAN_VERSION"
+          if (-not $env:VULKAN_SDK) {
+            throw "VULKAN_SDK is not set after Install Vulkan SDK"
+          }
+          $bin = Join-Path $env:VULKAN_SDK "Bin"
+          if (Test-Path $bin) {
+            echo "$bin" >> $env:GITHUB_PATH
+            $env:Path = "$bin;$env:Path"
+          }
+          $glslc = Get-Command glslc -ErrorAction SilentlyContinue
+          if (-not $glslc) {
+            $candidate = Join-Path $bin "glslc.exe"
+            if (Test-Path $candidate) {
+              Write-Host "glslc found at $candidate"
+            } else {
+              Get-ChildItem $env:VULKAN_SDK -Recurse -Filter glslc.exe -ErrorAction SilentlyContinue |
+                Select-Object -First 5 FullName
+              throw "glslc not found; Vulkan SDK install looks incomplete"
+            }
+          } else {
+            Write-Host "glslc: $($glslc.Source)"
+            & glslc --version
+          }
 
       - name: Install SPIRV-Headers
         shell: pwsh
@@ -109,7 +137,18 @@ jobs:
           Get-Content $cargoPath | Select-Object -First 5
 
       - name: Build Rust (generate DLLs)
-        run: cd src-tauri && cargo build --release
+        shell: pwsh
+        run: |
+          if ($env:VULKAN_SDK) {
+            $bin = Join-Path $env:VULKAN_SDK "Bin"
+            if (Test-Path $bin) { $env:Path = "$bin;$env:Path" }
+          }
+          Write-Host "rustc: $(rustc --version)"
+          Write-Host "VULKAN_SDK=$env:VULKAN_SDK"
+          Set-Location src-tauri
+          cargo build --release
+        env:
+          CARGO_TERM_COLOR: always
 
       - name: Copy GPU backend DLLs to resources
         shell: pwsh
