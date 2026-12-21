@@ -1,4 +1,16 @@
 # Changelog
+## [0.5.41] - 2026-12-21
+
+### 体验优化
+1. **CI 构建缓存**：为 pnpm、Rust target/registry、Vulkan SDK、SPIRV-Headers 启用缓存，减少每次全量下载与重编时间（首跑仍会全量，之后命中缓存会明显加快）。
+
+---
+
+### Improvements
+1. **CI build caches**: enable pnpm, Rust target/registry, Vulkan SDK, and SPIRV-Headers caches to cut repeat download/rebuild time.
+
+---
+
 ## [0.5.40] - 2026-12-21
 
 ### 修复
