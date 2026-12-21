@@ -5,7 +5,7 @@
 1. **合入官方 xinkyle/Voconly 至 `e825266`（v0.5.33）**，并保留本叉自有能力。
 2. 吸收官方：历史搜索、Custom Provider Base URL、多屏药丸位置、Windows 文本插入（`text_input`）、键盘长按 PTT（按下即录）、Rust toolchain 固定等。
 3. 保留本叉：鼠标键场景、文本替换、鼠标按住说话、麦克风权限/系统设置、Vulkan CI 等。
-4. 新增 `docs/UPSTREAM.md`、`.upstream-revision`、`scripts/check-upstream.ps1`，方便下次追踪与合并官方变更。
+4. 新增 `UPSTREAM.md`、`.upstream-revision`、`.github/check-upstream.ps1`，方便下次追踪与合并官方变更。
 
 ---
 
@@ -13,7 +13,7 @@
 1. **Merged official xinkyle/Voconly through `e825266` (v0.5.33)** while keeping fork-only features.
 2. Took upstream: history search, Custom Provider Base URL, multi-monitor pill, Windows text insertion, keyboard PTT, pinned Rust toolchain.
 3. Kept fork: mouse-button scenes, text replacement, mouse PTT, mic permission/settings, Vulkan CI.
-4. Added upstream tracking docs/scripts for easier future syncs.
+4. Added `UPSTREAM.md`, `.upstream-revision`, and `.github/check-upstream.ps1` for easier future syncs.
 
 ---
 
