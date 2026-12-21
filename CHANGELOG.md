@@ -1,4 +1,16 @@
 # Changelog
+## [0.5.38] - 2026-12-21
+
+### 变更
+1. **移除 Sync to Gitee**：push `main` 不再自动同步到 Gitee。
+
+---
+
+### Changes
+1. **Remove Sync to Gitee** workflow so pushes to `main` no longer sync automatically.
+
+---
+
 ## [0.5.37] - 2026-12-21
 
 ### 修复
