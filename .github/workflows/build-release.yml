@@ -203,14 +203,15 @@ jobs:
 
       # createUpdaterArtifacts=true needs TAURI_SIGNING_PRIVATE_KEY (minisign).
       # Forks usually lack upstream's private key; fall back to unsigned installer.
+      # Use a config FILE (not inline JSON) — PowerShell quoting breaks --config '{...}'.
       - name: Build Tauri package
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
         shell: pwsh
         run: |
           if ([string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY)) {
-            Write-Warning "TAURI_SIGNING_PRIVATE_KEY is empty — building without updater .sig (installer only)"
-            pnpm tauri build --config '{"bundle":{"createUpdaterArtifacts":false}}'
+            Write-Host "TAURI_SIGNING_PRIVATE_KEY is empty; building without updater .sig (installer only)"
+            pnpm tauri build --config src-tauri/tauri.ci.unsigned.json
           } else {
             pnpm tauri build --config src-tauri/tauri.ci.json
           }
@@ -300,8 +301,8 @@ jobs:
         shell: bash
         run: |
           if [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
-            echo "::warning::TAURI_SIGNING_PRIVATE_KEY is empty — building without updater .sig (installer only)"
-            pnpm tauri build --config '{"bundle":{"createUpdaterArtifacts":false}}' --target aarch64-apple-darwin
+            echo "::warning::TAURI_SIGNING_PRIVATE_KEY is empty; building without updater .sig (installer only)"
+            pnpm tauri build --config src-tauri/tauri.ci.unsigned.json --target aarch64-apple-darwin
           else
             pnpm tauri build --config src-tauri/tauri.ci.json --target aarch64-apple-darwin
           fi

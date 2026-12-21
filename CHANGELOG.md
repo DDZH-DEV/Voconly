@@ -1,4 +1,16 @@
 # Changelog
+## [0.5.43] - 2026-12-21
+
+### 修复
+1. **CI 无签名打包**：改用 `tauri.ci.unsigned.json`，避免 PowerShell 内联 JSON `--config` 立刻失败（上次 step 仅 1 秒退出）。
+
+---
+
+### Fixes
+1. **CI unsigned packaging**: use `tauri.ci.unsigned.json` instead of inline JSON `--config` that PowerShell breaks immediately.
+
+---
+
 ## [0.5.42] - 2026-12-21
 
 ### 修复
