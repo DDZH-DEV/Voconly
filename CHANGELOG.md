@@ -1,4 +1,16 @@
 # Changelog
+## [0.5.37] - 2026-12-21
+
+### 修复
+1. **CI Windows 构建**：Vulkan SDK 从已下架的 `1.3.296.0` 换成仍可下载的 `1.4.309.0`（LunarG 旧包 404）。
+
+---
+
+### Fixes
+1. **CI Windows build**: bump Vulkan SDK to downloadable `1.4.309.0` (old `1.3.296.0` 404s).
+
+---
+
 ## [0.5.36] - 2026-12-21
 
 ### 修复
