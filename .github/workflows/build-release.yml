@@ -473,7 +473,7 @@ jobs:
           # macOS 安装说明文档
           cp macOS-Installation-Guide.md release-files/ 2>/dev/null || true
 
-          # 生成 Release body（从文件拼接，禁止把 changelog 通过 ${{ }} 插进 shell，否则反引号会被 bash 执行）
+          # 生成 Release body（从文件拼接；勿把 changelog 经 Actions 表达式插进 shell，否则反引号会被 bash 执行）
           {
             echo "## 更新内容"
             echo ""

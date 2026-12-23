@@ -1,17 +1,30 @@
 # Changelog
+## [0.5.45] - 2026-12-23
+
+### 修复
+1. **CI workflow 校验**：去掉 `build-release.yml` 注释中的空 Actions 表达式占位，避免 “An expression was expected”。
+
+---
+
+### Fixes
+1. **CI workflow validation**: remove empty Actions expression placeholders from `build-release.yml` comments that caused “An expression was expected”.
+
+---
+
 ## [0.5.44] - 2026-12-23
 
 ### 修复
-1. **CI create-release**：Release body 改为从文件拼接，不再把 CHANGELOG 经 `${{ }}` 注入 bash（反引号会被当成命令执行）；changelog 只截取当前版本小节。
+1. **CI create-release**：Release body 改为从文件拼接，不再把 CHANGELOG 经 Actions 表达式注入 bash（反引号会被当成命令执行）；changelog 只截取当前版本小节。
 2. **updater URL**：`latest.json` 下载地址改为本仓库 `DDZH-DEV/Voconly`。
 
 ---
 
 ### Fixes
-1. **CI create-release**: build release body from a file instead of injecting CHANGELOG via `${{ }}` into bash (backticks were executed as commands); extract only the current version section.
+1. **CI create-release**: build release body from a file instead of injecting CHANGELOG via Actions expressions into bash (backticks were executed as commands); extract only the current version section.
 2. **updater URLs**: point `latest.json` download links at this fork (`DDZH-DEV/Voconly`).
 
 ---
+
 
 ## [0.5.43] - 2026-12-21
 
