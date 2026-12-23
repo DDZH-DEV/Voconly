@@ -1,4 +1,18 @@
 # Changelog
+## [0.5.44] - 2026-12-23
+
+### 修复
+1. **CI create-release**：Release body 改为从文件拼接，不再把 CHANGELOG 经 `${{ }}` 注入 bash（反引号会被当成命令执行）；changelog 只截取当前版本小节。
+2. **updater URL**：`latest.json` 下载地址改为本仓库 `DDZH-DEV/Voconly`。
+
+---
+
+### Fixes
+1. **CI create-release**: build release body from a file instead of injecting CHANGELOG via `${{ }}` into bash (backticks were executed as commands); extract only the current version section.
+2. **updater URLs**: point `latest.json` download links at this fork (`DDZH-DEV/Voconly`).
+
+---
+
 ## [0.5.43] - 2026-12-21
 
 ### 修复
@@ -10,6 +24,7 @@
 1. **CI unsigned packaging**: use `tauri.ci.unsigned.json` instead of inline JSON `--config` that PowerShell breaks immediately.
 
 ---
+
 
 ## [0.5.42] - 2026-12-21
 
